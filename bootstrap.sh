@@ -322,11 +322,13 @@ pg_wait_ready() {
 #   Rocky:  postgresql-setup --initdb (guarded) + enable the systemd unit
 #   Ubuntu: cluster/service handled by apt's postinst; nothing to do here
 #   macOS:  brew services start (the formula initdb's on install)
-# Then, everywhere: make a bare `psql` work for the login user. psql's defaults
-# are user=$USER, dbname=$USER, and the stock pg_hba.conf is peer/ident — so we
-# create that role (with CREATEDB) and database. On macOS brew's initdb already
-# made the login user the superuser, so only the database is missing.
+# Then, everywhere: make a bare `psql` work for whoever ran bootstrap. psql's
+# defaults are user=<you>, dbname=<you>, and the stock pg_hba.conf is
+# peer/ident — so we create that role (with CREATEDB) and database on BOTH
+# Linux distros. On macOS brew's initdb already made the login user the
+# superuser, so only the database is missing.
 setup_postgresql() {
+  local pguser; pguser="$(id -un)"   # the user running bootstrap ($USER may be unset)
   case "$(uname -s)" in
     Darwin)
       command -v brew >/dev/null 2>&1 || return 0
@@ -337,33 +339,56 @@ setup_postgresql() {
         brew services start postgresql@16 || true
       fi
       pg_wait_ready "$pgbin/pg_isready" \
-        || { log "PostgreSQL not accepting connections yet; re-run bootstrap for the $USER database"; return 0; }
-      if ! "$pgbin/psql" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$USER'" | grep -q 1; then
-        log "Creating database $USER"
-        "$pgbin/createdb" "$USER"
+        || { log "PostgreSQL not accepting connections yet; re-run bootstrap for the $pguser database"; return 0; }
+      # A server answered — but is it OURS? brew's initdb uses trust auth for
+      # local connections, so an auth failure here means psql reached some
+      # OTHER cluster: typically Postgres.app / a container / a stale data dir
+      # in $(brew --prefix)/var owning port 5432. Explain and continue rather
+      # than let set -e kill the whole bootstrap.
+      if ! "$pgbin/psql" -d postgres -tAc "SELECT 1" >/dev/null 2>&1; then
+        log "Can't connect to the PostgreSQL answering on port 5432 as $pguser."
+        log "A different install likely owns the port (Postgres.app? stale cluster"
+        log "under \$(brew --prefix)/var?). Stop/remove it, then re-run bootstrap."
+        return 0
+      fi
+      if ! "$pgbin/psql" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$pguser'" | grep -q 1; then
+        log "Creating database $pguser"
+        "$pgbin/createdb" "$pguser"
       fi
       ;;
     Linux)
-      # postgresql-setup exists only on dnf boxes; Debian/Ubuntu self-manage.
-      command -v postgresql-setup >/dev/null 2>&1 || return 0
-      # PG_VERSION lives in a 700 postgres-owned dir, so test it as root.
-      if ! sudo test -f /var/lib/pgsql/data/PG_VERSION; then
-        log "Initializing the PostgreSQL data directory"
-        sudo postgresql-setup --initdb
+      # Cluster + service: only dnf boxes need this (postgresql-setup is a
+      # dnf-world tool; Debian/Ubuntu's apt postinst already did both).
+      if command -v postgresql-setup >/dev/null 2>&1; then
+        # PG_VERSION lives in a 700 postgres-owned dir, so test it as root.
+        if ! sudo test -f /var/lib/pgsql/data/PG_VERSION; then
+          log "Initializing the PostgreSQL data directory"
+          sudo postgresql-setup --initdb
+        fi
+        if ! systemctl is-enabled --quiet postgresql 2>/dev/null; then
+          log "Enabling postgresql.service"
+          sudo systemctl enable --now postgresql || true
+        fi
       fi
-      if ! systemctl is-enabled --quiet postgresql 2>/dev/null; then
-        log "Enabling postgresql.service"
-        sudo systemctl enable --now postgresql || true
-      fi
+      # Role + database: both distros. (This must NOT hide behind the
+      # postgresql-setup check above — on Ubuntu that tool doesn't exist, but
+      # the role/db still have to be created.)
+      command -v psql >/dev/null 2>&1 || return 0   # postgres not installed
       pg_wait_ready \
-        || { log "PostgreSQL not accepting connections yet; re-run bootstrap for the $USER role/db"; return 0; }
-      if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='$USER'" | grep -q 1; then
-        log "Creating PostgreSQL role $USER (CREATEDB)"
-        sudo -u postgres createuser --createdb "$USER"
+        || { log "PostgreSQL not accepting connections yet; re-run bootstrap for the $pguser role/db"; return 0; }
+      # Same defensive probe as on macOS: don't let a foreign/misconfigured
+      # cluster on port 5432 abort the whole bootstrap via set -e.
+      if ! sudo -u postgres psql -tAc "SELECT 1" >/dev/null 2>&1; then
+        log "Can't connect to PostgreSQL as the postgres superuser; skipping role/db setup."
+        return 0
       fi
-      if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='$USER'" | grep -q 1; then
-        log "Creating database $USER"
-        sudo -u postgres createdb -O "$USER" "$USER"
+      if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='$pguser'" | grep -q 1; then
+        log "Creating PostgreSQL role $pguser (CREATEDB)"
+        sudo -u postgres createuser --createdb "$pguser"
+      fi
+      if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='$pguser'" | grep -q 1; then
+        log "Creating database $pguser"
+        sudo -u postgres createdb -O "$pguser" "$pguser"
       fi
       ;;
   esac

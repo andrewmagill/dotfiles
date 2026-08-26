@@ -83,11 +83,12 @@ setup() {
   [ -z "$output" ]
 }
 
-@test "setup_postgresql is a no-op on Linux without postgresql-setup (mocked)" {
-  # A minimal PATH with only a fake `uname` (and no postgresql-setup) must make
-  # the function return 0 silently — no sudo, no service calls.
+@test "setup_postgresql is a no-op on Linux without postgres installed (mocked)" {
+  # A minimal PATH with only fake `uname`/`id` (no postgresql-setup, no psql)
+  # must make the function return 0 silently — no sudo, no service calls.
   local bin; bin="$(mktemp -d)"
   printf '#!/bin/sh\necho Linux\n' > "$bin/uname"; chmod +x "$bin/uname"
+  printf '#!/bin/sh\necho testuser\n' > "$bin/id"; chmod +x "$bin/id"
   PATH="$bin" run setup_postgresql
   rm -rf "$bin"
   [ "$status" -eq 0 ]
