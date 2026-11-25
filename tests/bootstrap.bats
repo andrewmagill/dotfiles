@@ -95,6 +95,128 @@ setup() {
   [ -z "$output" ]
 }
 
+# --- restore_nvim_plugins -----------------------------------------------------
+# These tests are hermetic: HOME, XDG_CONFIG_HOME and TMPDIR all point into a
+# throwaway directory, so neither the real lazy-lock.json nor real plugins are
+# ever touched, and `nvim` is always a fake.
+
+# Build the fixture in $work: a HOME holding a lockfile where nvim would read
+# it, plus an empty bin/ for the fake nvim.
+_nvim_fixture() {
+  work="$(mktemp -d)"
+  mkdir -p "$work/bin" "$work/tmp" "$work/home/.config/nvim"
+  lock="$work/home/.config/nvim/lazy-lock.json"
+  printf '{ "pins": "original" }\n' > "$lock"
+}
+
+# Install a fake nvim whose body is "$1" (a /bin/sh snippet).
+_fake_nvim() {
+  printf '#!/bin/sh\n%s\n' "$1" > "$work/bin/nvim"
+  chmod +x "$work/bin/nvim"
+}
+
+# Run "$@" (default: the function itself) inside the fixture environment.
+_in_fixture() {
+  [ "$#" -gt 0 ] || set -- restore_nvim_plugins
+  XDG_CONFIG_HOME="$work/home/.config" HOME="$work/home" TMPDIR="$work/tmp" \
+    PATH="$work/bin:$PATH" run "$@"
+}
+
+@test "restore_nvim_plugins is a no-op when nvim is not installed (mocked)" {
+  # Empty PATH and no ~/.local/bin/nvim: it must return 0 silently without
+  # reaching for git or starting anything.
+  _nvim_fixture
+  XDG_CONFIG_HOME="$work/home/.config" HOME="$work/home" PATH="$work/bin" run restore_nvim_plugins
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "restore_nvim_plugins is a no-op when the nvim config isn't linked (mocked)" {
+  # nvim exists but there is no lockfile to pin to (e.g. stow was skipped).
+  _nvim_fixture
+  rm "$lock"
+  _fake_nvim "echo called >> '$work/calls'"
+  _in_fixture
+  local called=no; [ -e "$work/calls" ] && called=yes
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$called" = no ]
+}
+
+@test "restore_nvim_plugins starts nvim to install, then runs Lazy restore (mocked)" {
+  # The fake nvim logs each invocation's arguments on one line.
+  _nvim_fixture
+  _fake_nvim "echo \"\$*\" >> '$work/calls'"
+  _in_fixture
+  local calls; calls="$(cat "$work/calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ "$calls" = "$(printf '%s\n' '--headless +qa' '--headless +Lazy! restore +qa')" ]
+}
+
+@test "restore_nvim_plugins never changes lazy-lock.json (mocked)" {
+  # This fake nvim does what lazy.nvim does with stale plugins: it rewrites the
+  # lockfile on EVERY run. It also records the lockfile it found on entry.
+  _nvim_fixture
+  _fake_nvim "cat '$lock' >> '$work/seen'; echo '{ \"pins\": \"clobbered\" }' > '$lock'"
+  _in_fixture
+  local after seen; after="$(cat "$lock")"; seen="$(cat "$work/seen")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  # Both runs saw the real pins: the install run's clobbering was undone before
+  # the restore run read the file...
+  [ "$seen" = "$(printf '%s\n' '{ "pins": "original" }' '{ "pins": "original" }')" ]
+  # ...and the restore run's clobbering was undone too, and reported.
+  [ "$after" = '{ "pins": "original" }' ]
+  [[ "$output" == *"NOT at their pinned commits"* ]]
+}
+
+@test "restore_nvim_plugins is quiet about pins when restore leaves them intact (mocked)" {
+  _nvim_fixture
+  _fake_nvim "exit 0"
+  _in_fixture
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"NOT at their pinned commits"* ]]
+  [[ "$output" != *"Lazy restore failed"* ]]
+}
+
+@test "restore_nvim_plugins survives a failing nvim (mocked)" {
+  # main() runs under set -e, so a failed restore must log, not abort bootstrap.
+  _nvim_fixture
+  _fake_nvim "exit 3"
+  _in_fixture
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Lazy restore failed"* ]]
+}
+
+@test "restore_nvim_plugins flags a lockfile with uncommitted changes (mocked)" {
+  # A throwaway repo shaped like this one, with its own copy of bootstrap.sh so
+  # that $DOTFILES points at it rather than at the real checkout.
+  _nvim_fixture
+  _fake_nvim "exit 0"
+  local repo="$work/repo"
+  mkdir -p "$repo/common/.config/nvim"
+  cp "${BATS_TEST_DIRNAME}/../bootstrap.sh" "$repo/"
+  printf '{}\n' > "$repo/common/.config/nvim/lazy-lock.json"
+  git -C "$repo" init -q
+  git -C "$repo" add -A
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid \
+    -c commit.gpgsign=false commit -q -m init
+
+  _in_fixture bash -c "source '$repo/bootstrap.sh' && restore_nvim_plugins"
+  local clean="$output"
+  printf '{ "edited": true }\n' > "$repo/common/.config/nvim/lazy-lock.json"
+  _in_fixture bash -c "source '$repo/bootstrap.sh' && restore_nvim_plugins"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$clean" != *"uncommitted changes"* ]]
+  [[ "$output" == *"uncommitted changes"* ]]
+}
+
 @test "sourcing bootstrap.sh does not run main (the guard works)" {
   # If sourcing ran main it would emit logs / try to install. It must not.
   run bash -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && echo SOURCED_OK"

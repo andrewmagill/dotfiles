@@ -6,7 +6,11 @@
 # Detects the OS (and, on Linux, the package manager and whether it's under WSL),
 # installs packages from packages/, installs pinned prebuilt tools that aren't
 # packaged (Neovim, Starship, mise, git-delta, AWS CLI, sqlcmd, ripsecrets,
-# gitleaks, Claude Code) and the Sono font, then stows the right layers into $HOME.
+# gitleaks, Claude Code) and the Sono font, then stows the right layers into $HOME
+# and checks Neovim's plugins out at the commits pinned in lazy-lock.json.
+#
+# Re-run it after every `git pull` — that is what applies new layer files and
+# new plugin pins to this machine.
 #
 # Structure note: strict mode and all side effects live in main(); the top level
 # only defines constants + functions, so the script can be *sourced* (e.g. by the
@@ -401,15 +405,90 @@ install_antidote() {
   git clone --depth=1 https://github.com/mattmc3/antidote.git "$ANTIDOTE_DIR"
 }
 
+# Layers overlay one another: common/ holds what every machine shares, and each
+# target layer (linux/, macos/, wsl/) adds files to the SAME directories — e.g.
+# ~/.config/zsh/conf.d gets fragments from common/ plus the OS layers. Stow
+# links such a shared directory entry by entry, and folds a directory that only
+# one layer fills into a single symlink.
 stow_layers() {
   if ! command -v stow >/dev/null 2>&1; then
     log "stow not installed; skipping linking (install it and re-run)"
     return
   fi
-  # --restow (-R) reconciles $HOME to each layer's current contents, so re-runs
-  # converge (idempotent toward deletions, not just additions).
-  log "Restowing layers: $*"
+  # Two passes, each over ALL the layers at once so Stow plans the overlay as a
+  # whole (and changes nothing if it finds a conflict).
+  #
+  #  1. Plain stow links whatever is new. It also UNFOLDS: when a layer starts
+  #     adding files to a directory that Stow had folded into one symlink for
+  #     another layer, it swaps the symlink for a real directory and links the
+  #     entries individually.
+  #  2. --restow (-R) then prunes links to files a layer no longer has, so
+  #     re-runs converge on deletions, not just additions.
+  #
+  # --restow alone cannot do step 1. Stow (2.4.1) aborts on such a folded
+  # directory with "unstow_contents() called with invalid target", before
+  # changing anything: its unstow phase has already scheduled the symlink for
+  # removal when the next layer's directory of the same name comes up.
+  log "Stowing layers: $*"
+  stow --verbose --target "$HOME" "$@"
   stow --restow --verbose --target "$HOME" "$@"
+}
+
+# Neovim plugins: check every plugin out at the commit pinned in lazy-lock.json.
+#
+# lazy.nvim reads the lockfile only when it installs a MISSING plugin or on an
+# explicit restore — it never moves an already-installed plugin by itself — and
+# after any install it REWRITES the lockfile from whatever is checked out. So a
+# machine that pulls newer pins and skips this step keeps its old plugins, then
+# overwrites the new pins with them the next time a plugin is added (a spurious
+# lazy-lock.json diff that also blocks the next pull).
+#
+# A bare `nvim --headless "+Lazy! restore" +qa` is NOT enough, for the same
+# reason: if any plugin is missing (one was added upstream; or lazy.nvim itself,
+# which init.lua clones at its `stable` branch on a fresh machine), nvim installs
+# it during startup and rewrites the lockfile from the stale plugins BEFORE the
+# restore command reads it — so the restore sees the rolled-back pins and does
+# nothing. Hence two runs, with the real pins put back in between. This function
+# never changes lazy-lock.json: whatever nvim writes, the saved copy goes back.
+#
+# To CHANGE the pins, run :Lazy update on one machine and commit the lockfile;
+# every other machine just pulls and re-runs bootstrap.
+restore_nvim_plugins() {
+  local nvim_bin
+  nvim_bin="$(command -v nvim 2>/dev/null || true)"
+  [[ -z "$nvim_bin" && -x "$HOME/.local/bin/nvim" ]] && nvim_bin="$HOME/.local/bin/nvim"
+  [[ -n "$nvim_bin" ]] || return 0
+  # The lockfile where nvim reads it — a Stow symlink into this repo.
+  local lock="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lazy-lock.json"
+  [[ -f "$lock" ]] || return 0   # config not linked (no stow?) — nothing to pin to
+
+  # The pins are whatever is ON DISK. If that differs from what's committed, say
+  # so rather than silently pinning to it — or discarding a deliberate update.
+  local repo_lock="common/.config/nvim/lazy-lock.json"
+  if [[ -n "$(git -C "$DOTFILES" status --porcelain -- "$repo_lock" 2>/dev/null)" ]]; then
+    log "NOTE: $repo_lock has uncommitted changes; plugins will be restored to THAT version."
+    log "  Not a deliberate :Lazy update? Run:  git restore $repo_lock  and re-run bootstrap."
+  fi
+
+  log "Restoring Neovim plugins to the commits pinned in lazy-lock.json"
+  local tmp; tmp="$(mktemp -d)"; TMPDIRS+=("$tmp")
+  local pins="$tmp/lazy-lock.json"
+  cp "$lock" "$pins"
+  # Run 1: just start nvim, which installs anything missing at its pinned commit
+  # (and then clobbers the lockfile, as described above).
+  "$nvim_bin" --headless +qa || true
+  cp "$pins" "$lock"
+  # Run 2: nothing is missing now, so lazy reads the real pins and moves every
+  # already-installed plugin to them.
+  "$nvim_bin" --headless "+Lazy! restore" +qa \
+    || log "Lazy restore failed; open nvim and run :Lazy restore"
+  # A plugin that could not be moved (offline, a failed fetch) gets its stale
+  # commit written into the lockfile. Keep the pins; the machine is just behind.
+  if ! cmp -s "$pins" "$lock"; then
+    cp "$pins" "$lock"
+    log "Some plugins are NOT at their pinned commits yet (offline?). lazy-lock.json"
+    log "  was left untouched; re-run bootstrap to try again."
+  fi
 }
 
 main() {
@@ -467,6 +546,9 @@ main() {
     log "Installing language runtimes via mise (node, …)"
     "$mise_bin" install || true
   fi
+
+  # Bring Neovim's plugins to the lockfile's pins (config is stowed by now).
+  restore_nvim_plugins
 
   # Build bat's theme cache so the tracked kanagawa theme is available.
   local bat_bin

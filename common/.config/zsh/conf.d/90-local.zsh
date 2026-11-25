@@ -1,8 +1,8 @@
 # Machine-local, untracked INTERACTIVE config: per-host overrides, work-only
 # bits, aliases. Lives in $ZSH_LOCAL_DIR, a directory OUTSIDE the stowed tree
 # that Stow never links — so git genuinely can't reach it (unlike $ZDOTDIR,
-# which is a tree-folded Stow symlink back INTO this repo). Loads last so it can
-# override anything above.
+# whose entries are Stow symlinks back INTO this repo). Loads last so it can
+# override anything above, including the per-OS fragments (60-*, 70-*).
 #
 # Only *.local.zsh is loaded here. Secrets are named *.secrets.zsh and loaded
 # from .zshenv instead, so non-interactive shells get them too — this file is

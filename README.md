@@ -50,8 +50,13 @@ cd ~/dotfiles
 `bootstrap.sh` detects the OS (and, on Linux, the package manager and whether
 it's running under WSL), installs the listed packages **plus pinned prebuilt
 tools** (Neovim, Starship, mise, git-delta) and the Nerd Font, then symlinks the
-right layers with Stow. It's re-runnable — each step is guarded, and Stow uses
+right layers with Stow and checks Neovim's plugins out at the commits pinned in
+`lazy-lock.json`. It's re-runnable — each step is guarded, and Stow uses
 `--restow`.
+
+**Re-run it after every `git pull`.** That is what applies the changes to the
+machine: Stow links any files a layer gained, and the plugin restore moves
+Neovim's plugins to the new pins (see [Neovim plugin pins](#neovim-plugin-pins)).
 
 To link by hand instead:
 
@@ -91,6 +96,28 @@ distro's older v1.
 Stow "packages" (aka *layers*) are directories whose contents get symlinked into `$HOME`,
 package specific configs are symlinked only in their target environments.
 
+**The rule: `common/` holds only what every machine uses unchanged.** Anything
+that applies to one target goes in that target's layer — not behind an
+`$OSTYPE` test in a shared file. Layers overlay one another, so a target adds
+files to the same directories `common/` fills:
+
+| Layer    | Stowed on           | Holds (today) |
+| -------- | ------------------- | ------------- |
+| `common/` | every machine      | everything shared |
+| `linux/` | Rocky desktop, WSL  | `zsh/conf.d/60-linux.zsh` — `xdg-open`, GNU `ls` color flag |
+| `macos/` | macOS               | `zsh/env.d/10-macos.zsh` — Homebrew, keg-only PostgreSQL on `PATH`; `zsh/conf.d/60-macos.zsh` — `open`, BSD `ls` color flag; `git/identity` |
+| `wsl/`   | WSL (on top of `linux/`) | `zsh/conf.d/70-wsl.zsh` — an `open` that hands paths to Windows; `git/identity` |
+
+Shared files stay free of per-OS branches by exposing a *drop-in directory*
+instead: `.zshrc` sources `conf.d/*.zsh`, `.zshenv` sources `env.d/*.zsh`, and
+git's config includes `identity`. A target layer contributes by stowing a file
+there. (Checks for whether a *tool* is installed — `command -v bat` — are fine
+in `common/`; they describe the machine, not the OS.)
+
+Where two layers fill one directory, Stow links it entry by entry; a directory
+only one layer fills is folded into a single symlink. All of a machine's layers
+are passed to one `stow` call so it can plan that overlay as a whole.
+
 ### Package lists
 
 Installation is separate from linking. Each package manager has its own list:
@@ -98,6 +125,32 @@ Installation is separate from linking. Each package manager has its own list:
 - **macOS** → `packages/Brewfile` (`brew bundle`)
 - **Ubuntu/Debian (WSL)** → `packages/apt.txt`
 - **Rocky** → `packages/dnf.txt`
+
+### Neovim plugin pins
+
+`common/.config/nvim/lazy-lock.json` pins every plugin to a commit, but
+lazy.nvim does not *enforce* it. It reads the lockfile only when installing a
+missing plugin or on an explicit `:Lazy restore`, and after any install or
+update it **rewrites** the lockfile from whatever is checked out. A machine that
+pulls newer pins without restoring keeps its old plugins — and the next time it
+installs a plugin, writes those old commits back over the new pins.
+
+So the routine is:
+
+- **To update plugins:** `:Lazy update` on **one** machine, then commit
+  `lazy-lock.json`.
+- **Everywhere else:** `git pull`, then `./bootstrap.sh`.
+
+Bootstrap's restore step is more than `nvim --headless "+Lazy! restore" +qa`,
+because that one-liner fails in the common case: if the pull *added* a plugin,
+nvim installs it during startup and rewrites the lockfile from the stale
+plugins before the restore command ever reads it. So bootstrap saves the
+lockfile, starts nvim once to install what's missing, puts the real pins back,
+and only then restores. It never leaves `lazy-lock.json` changed.
+
+If `git pull` refuses because `lazy-lock.json` has local changes you didn't make
+on purpose, nvim was opened on that machine before bootstrap ran: `git restore`
+the file, pull, and run bootstrap.
 
 ## Zsh configuration
 
@@ -134,8 +187,10 @@ fragments that are sourced in order:
 
 ```
 ~/.config/zsh/
-├── .zshenv           # environment (XDG paths, PATH, tool env)
+├── .zshenv           # environment (XDG paths, PATH, tool env); sources env.d/
 ├── .zshrc            # sources everything in conf.d/
+├── env.d/            # per-OS environment, only where a target layer stows one
+│   └── 10-macos.zsh   #   macos/: Homebrew, keg-only PostgreSQL
 ├── conf.d/
 │   ├── 00-options.zsh
 │   ├── 10-history.zsh
@@ -143,9 +198,17 @@ fragments that are sourced in order:
 │   ├── 30-completion.zsh
 │   ├── 40-keybindings.zsh
 │   ├── 50-aliases.zsh
+│   ├── 60-linux.zsh   # linux/  — or 60-macos.zsh from macos/
+│   ├── 70-wsl.zsh     # wsl/    — WSL only, overrides 60-linux.zsh
 │   └── 90-local.zsh   # machine-local hook (loads last; secrets wiring lives here)
 └── functions/         # autoloaded functions, one per file
 ```
+
+The fragments come from more than one Stow layer, and the number sets
+precedence: shared (`00`–`50`) → one OS (`60`) → WSL extras (`70`) →
+machine-local (`90`). `env.d/` works the same way for `.zshenv`: it runs for
+*every* zsh, before `~/.local/bin` is prepended to `PATH`, so nothing a target
+adds can shadow the pinned prebuilt tools.
 
 `.zshrc` is essentially just:
 
@@ -197,11 +260,12 @@ This repo is public, so **nothing secret ever lives in it**. Three mechanisms:
 1. **Untracked local files.** Tracked config sources machine-local files from
    `~/.config/zsh.local/` (`$ZSH_LOCAL_DIR`) — a directory *outside* the stowed
    tree that Stow never links, so `git` genuinely can't reach it. This matters:
-   `~/.config/zsh` itself is a tree-folded Stow symlink back **into** this repo,
-   so a file dropped there (e.g. `~/.config/zsh/secrets.zsh`) would land in the
-   repo's working tree — caught only by `.gitignore`. Keeping locals in a
-   sibling `zsh.local/` dir removes that trap. `.gitignore` still blocks
-   secret-shaped filenames as a backstop.
+   `~/.config/zsh` is Stow-managed — its entries are symlinks back **into** this
+   repo, and any subdirectory only one layer fills (`functions/`, `env.d/`) is
+   folded into a single symlink — so a file dropped in the wrong spot there
+   would land in the repo's working tree, caught only by `.gitignore`. Keeping
+   locals in a sibling `zsh.local/` dir removes that trap. `.gitignore` still
+   blocks secret-shaped filenames as a backstop.
 
    **The filename picks the load site**, so name files by what they hold:
 
