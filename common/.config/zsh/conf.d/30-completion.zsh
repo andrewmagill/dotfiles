@@ -6,8 +6,8 @@ _zcompdump="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump"
 compinit -d "$_zcompdump"
 unset _zcompdump
 
-# Relocate the completion cache out of $ZDOTDIR (which is stowed → would land in
-# the repo) into the XDG cache dir, same as the zcompdump above.
+# Relocate the completion cache out of $ZDOTDIR (Stow-managed config, not a
+# place for caches) into the XDG cache dir, same as the zcompdump above.
 zstyle ':completion:*' use-cache on
 zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompcache"
 

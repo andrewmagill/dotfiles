@@ -2,8 +2,9 @@
 # Machine-specific identity (user.name / user.email) does NOT live here — this
 # layer is stowed on every machine, and each target uses a different identity.
 # Instead, the [include] at the bottom pulls in ~/.config/git/identity, which
-# only exists where a target layer stows it (currently: wsl/). Git silently
-# skips a missing include, so targets without an identity file are unaffected.
+# only exists where a target layer stows it (currently: wsl/ and macos/). Git
+# silently skips a missing include, so targets without an identity file are
+# unaffected.
 # A manual ~/.gitconfig still works too — git reads it AFTER this file, so its
 # [user] would override the included one.
 

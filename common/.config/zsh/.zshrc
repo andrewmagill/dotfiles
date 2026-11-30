@@ -25,6 +25,12 @@ fi
 # --- Config fragments ------------------------------------------------------
 # Sourced in numeric order. The (N) glob qualifier skips silently if nothing
 # matches, so a missing/empty conf.d never errors.
+#
+# conf.d is filled by several Stow layers, and the number sets precedence:
+#   00–50  common/           shared by every machine
+#   60     linux/ or macos/  one OS
+#   70     wsl/              WSL extras, on top of linux/
+#   90     common/           machine-local hook (untracked files; always last)
 for _f in "$ZDOTDIR"/conf.d/*.zsh(N); do
   source "$_f"
 done

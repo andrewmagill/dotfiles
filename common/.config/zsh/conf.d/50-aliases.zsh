@@ -1,17 +1,8 @@
-# Aliases. Kept minimal for now — a fuller pass comes later.
-
-# `o <thing>` opens files/URLs with the OS handler. ls color flags differ too:
-# GNU ls uses --color, BSD/macOS ls uses -G.
-case "$OSTYPE" in
-  darwin*)
-    alias o='open'
-    alias ls='ls -G'
-    ;;
-  linux*)
-    alias o='xdg-open'
-    alias ls='ls --color=auto'
-    ;;
-esac
+# Aliases shared by every machine. Kept minimal for now — a fuller pass comes later.
+#
+# Anything that differs per OS lives in that target's layer, not here: `o` (the
+# "open with the OS handler" command) and the `ls` color flag are set in
+# conf.d/60-linux.zsh, 60-macos.zsh and 70-wsl.zsh.
 
 alias ll='ls -lah'
 alias la='ls -A'

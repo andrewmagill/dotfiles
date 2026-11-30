@@ -11,6 +11,15 @@
 .+~
 \#.*\#
 
+# zsh runtime artifacts. ~/.config/zsh used to be ONE folded symlink into this
+# package, so anything zsh wrote into $ZDOTDIR landed here (see .gitignore).
+# Now that the directory is linked entry by entry, never link those strays.
+\.zcompdump.*
+\.zcompcache
+\.zsh_history
+\.zsh_sessions
+\.zsh_plugins\.zsh
+
 # Repo docs (anchored to the package root)
 ^/README.*
 ^/LICENSE.*

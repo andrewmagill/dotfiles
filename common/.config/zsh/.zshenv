@@ -19,16 +19,21 @@ export PAGER="less"
 export HISTFILE="$XDG_STATE_HOME/zsh/history"
 export LESSHISTFILE="$XDG_STATE_HOME/less/history"
 [[ -d "$XDG_STATE_HOME/zsh" ]] || mkdir -p "$XDG_STATE_HOME/zsh"
-# macOS Terminal saves shell sessions into $ZDOTDIR/.zsh_sessions (= the stowed
-# repo). Disable it — harmless no-op on Linux.
-export SHELL_SESSIONS_DISABLE=1
+
+# --- Installers that edit shell startup files ------------------------------
+# uv's installer (and `uv self update`) appends a PATH line to $ZDOTDIR/.zshrc —
+# a symlink into this repo — unless told not to. ~/.local/bin is already on PATH
+# (below), so that line is never needed.
+export UV_NO_MODIFY_PATH=1
 
 # --- Machine-local secrets -------------------------------------------------
 # $ZSH_LOCAL_DIR holds untracked machine-local config. It defaults to
 # ~/.config/zsh.local — a sibling of $ZDOTDIR that Stow never links, so git
-# genuinely cannot reach it. ($ZDOTDIR itself is a tree-folded Stow symlink
-# back INTO the repo, which is why locals don't live there. See
-# conf.d/90-local.zsh and the README's Secrets section.)
+# genuinely cannot reach it. ($ZDOTDIR itself is Stow-managed: its entries are
+# symlinks back INTO the repo, and any subdirectory only one layer fills is
+# folded into a single symlink, so a file dropped there lands in the working
+# tree. That is why locals don't live there. See conf.d/90-local.zsh and the
+# README's Secrets section.)
 #
 # Filename picks the load site, so put each file where its purpose needs it:
 #   *.secrets.zsh   secret env vars — loaded HERE, so non-interactive shells
@@ -47,11 +52,14 @@ unset _secret
 
 # --- PATH ------------------------------------------------------------------
 typeset -U path PATH                        # keep PATH entries unique
-# Homebrew on Apple Silicon first (no-op elsewhere), THEN prepend ~/.local/bin so
-# our pinned prebuilt tools (nvim, mise, delta, …) take precedence over brew.
-[[ -x /opt/homebrew/bin/brew ]] && eval "$(/opt/homebrew/bin/brew shellenv)"
-# postgresql@16 is keg-only (brew doesn't link versioned formulas), so psql &
-# friends need an explicit PATH entry. No-op on Linux and pg-less Macs.
-[[ -d /opt/homebrew/opt/postgresql@16/bin ]] && path=("/opt/homebrew/opt/postgresql@16/bin" $path)
+# Target-specific environment. env.d/ holds fragments stowed by the per-OS
+# layers (macos/ sets up Homebrew there); common/ ships none, so on a target
+# with no fragments the glob matches nothing. They run HERE, before ~/.local/bin
+# is prepended, so whatever a target adds to PATH, our pinned prebuilt tools
+# (nvim, mise, delta, …) still take precedence.
+for _env in "$ZDOTDIR"/env.d/*.zsh(N); do
+  source "$_env"
+done
+unset _env
 [[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" $path)
 export PATH

@@ -1,8 +1,8 @@
 # History. HISTFILE is (re)set HERE, not only in .zshenv: the system /etc/zshrc
 # on macOS and Debian/Ubuntu runs AFTER .zshenv and overrides HISTFILE to
-# $ZDOTDIR/.zsh_history (= the stowed repo). This interactive fragment loads
-# after /etc/zshrc, so re-asserting the XDG path here wins and keeps history out
-# of the repo.
+# $ZDOTDIR/.zsh_history (= the Stow-managed config dir). This interactive
+# fragment loads after /etc/zshrc, so re-asserting the XDG path here wins and
+# keeps history in the XDG state dir instead.
 export HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"
 [[ -d "${HISTFILE:h}" ]] || mkdir -p "${HISTFILE:h}"
 
