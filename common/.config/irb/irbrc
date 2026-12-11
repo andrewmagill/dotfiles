@@ -1,0 +1,11 @@
+# ~/.config/irb/irbrc — irb looks here on its own (XDG); no IRBRC variable needed.
+#
+# Keep irb's history in the XDG state dir, beside the zsh and less histories.
+# Left alone, irb writes ~/.irb_history — or, as soon as this file exists, a
+# history file NEXT TO it, which through Stow's symlink would be inside the
+# dotfiles repo.
+require "fileutils"
+
+history = File.join(ENV.fetch("XDG_STATE_HOME", File.expand_path("~/.local/state")), "irb", "history")
+FileUtils.mkdir_p(File.dirname(history))
+IRB.conf[:HISTORY_FILE] = history

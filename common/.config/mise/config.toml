@@ -1,5 +1,24 @@
 # mise global tool versions (https://mise.jdx.dev). Per-project .mise.toml files
 # override these. Run `mise install` to fetch them, or the shell hook installs on
 # demand. Add more languages here over time (python, terraform, go, …).
+
+# An older mise warns and asks to be upgraded (`mise self-update`, or `brew
+# upgrade mise`). This file was tested with this release; it relies on mise
+# fetching Ruby as a prebuilt binary rather than compiling it.
+min_version = { soft = "2026.8.2" }
+
 [tools]
 node = "22.20.0"
+# Ruby brings RubyGems, Bundler, irb and rake with it. mise is also the Ruby
+# version manager: a project pins its own with `mise use ruby@3.4`. The gems the
+# editor uses (rubocop, ruby-lsp) are added by bootstrap.sh — install_ruby_gems.
+ruby = "4.0.10"
+
+[settings]
+# Never fall back to compiling Ruby from source. mise downloads a prebuilt,
+# signature-checked Ruby for all three machines (Apple Silicon macOS; x86_64 and
+# arm64 Linux). A source build needs a set of -dev packages that the package
+# lists do not carry, and would fail late and confusingly without them.
+# For a Ruby version that has no prebuilt binary: install ruby-build's
+# dependencies, then  MISE_RUBY_COMPILE=true mise install ruby@<version>
+ruby.compile = false

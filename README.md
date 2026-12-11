@@ -71,8 +71,8 @@ To link by hand instead:
 | Area | Tools | Highlights |
 | ---- | ----- | ---------- |
 | **Shell** | zsh, Starship, antidote | XDG-relocated `ZDOTDIR`, numbered `conf.d/` fragments, plugins (autosuggestions, syntax-highlighting, completions) |
-| **Editor** | Neovim (pinned **0.11.7**) | lazy.nvim; LSP via mason + lspconfig (lua_ls, TypeScript); blink.cmp completion; Treesitter; Telescope; kanagawa colorscheme |
-| **Runtimes** | mise | tool versions declared in `~/.config/mise/config.toml` (Node LTS today) |
+| **Editor** | Neovim (pinned **0.11.7**) | lazy.nvim; LSP via mason + lspconfig (lua_ls, TypeScript) and ruby-lsp; blink.cmp completion; Treesitter; Telescope; kanagawa colorscheme |
+| **Runtimes** | mise | tool versions declared in `~/.config/mise/config.toml` (Node and Ruby today); also the per-project version manager |
 | **Terminals** | Alacritty, kitty, WezTerm, Windows Terminal | all themed with the **SeaShells** palette |
 | **Pager / diff** | bat, git-delta, Rich | `less FILE.md` shows rendered Markdown; syntax highlighting in `less`, `man`, and `git diff/show` — kanagawa theme matching Neovim |
 | **Font** | OpenDyslexic Nerd Font | installed per-OS, selected in each terminal |
@@ -101,6 +101,34 @@ OS packages. Worth knowing:
   the window afterwards does not re-wrap it.
 - On a machine where the virtualenv is missing, Markdown falls back to bat's
   highlighted source.
+
+**Ruby.** mise installs a pinned Ruby (the version is in
+`~/.config/mise/config.toml`) as a prebuilt, signature-checked binary — no
+compiler or `-dev` packages needed — and it brings RubyGems, Bundler, irb and
+rake with it. mise is the version manager too, so there is no rbenv or rvm:
+
+```sh
+mise use ruby@3.4        # pin this project (writes mise.toml); installs if needed
+mise ls ruby             # what is installed, and which one is active here
+mise ls-remote ruby      # what could be installed
+```
+
+Bootstrap then adds two gems to that Ruby for the editor: **rubocop** (lint and
+format; Neovim formats changed lines on save) and **ruby-lsp** (the language
+server). They are gems rather than mason packages because each must run on the
+Ruby it was installed into. Worth knowing:
+
+- A Ruby pinned by a project starts without those two gems. Run
+  `gem install rubocop ruby-lsp` once in that project to get the editor support.
+- In a project whose `Gemfile.lock` lists rubocop, Neovim formats with
+  `bundle exec rubocop`, so the project's version and plugins apply.
+- Start Neovim from a shell where mise is active; that is how it finds
+  `ruby-lsp`.
+- Nothing lands in `$HOME`: Bundler's files go to the XDG directories (set in
+  `.zshenv`) and irb's history to `~/.local/state/irb/` (set in
+  `~/.config/irb/irbrc`).
+- Gems with C extensions compile with the `gcc` and `make` from the package
+  lists (Xcode's tools on macOS).
 
 > **Why Neovim is pinned to 0.11.7:** nvim-treesitter's frozen `master` branch is
 > incompatible with Neovim 0.12's treesitter core (it breaks markdown

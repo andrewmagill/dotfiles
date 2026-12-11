@@ -26,8 +26,20 @@ return {
 
     local conform = require("conform")
 
+    -- The directory of the nearest Gemfile.lock that lists rubocop, or nil.
+    -- (In a lockfile, the gems a bundle resolves to sit at four spaces of indent.)
+    local function bundled_rubocop_root(dirname)
+      local lock = vim.fs.find("Gemfile.lock", { path = dirname, upward = true })[1]
+      if not lock then return nil end
+      for line in io.lines(lock) do
+        if line:match("^    rubocop ") then return vim.fs.dirname(lock) end
+      end
+      return nil
+    end
+
     -- prettier covers the web set; stylua for our Lua config. Grow this map as
-    -- we add languages (black/ruff, csharpier, shfmt, …).
+    -- we add languages (black/ruff, csharpier, shfmt, …). rubocop is not a
+    -- mason tool: it is a gem in the mise-managed Ruby (see bootstrap.sh).
     conform.setup({
       formatters_by_ft = {
         lua = { "stylua" },
@@ -44,6 +56,7 @@ return {
         markdown = { "prettier" },
         graphql = { "prettier" },
         sql = { "sqlfluff" },
+        ruby = { "rubocop" },
       },
 
       -- Prefer the project's own prettier (node_modules) so on-save formatting is
@@ -74,6 +87,23 @@ return {
           cwd = function(_, ctx)
             local cfg = vim.fs.find(".sqlfluff", { path = ctx.dirname, upward = true })[1]
             return cfg and vim.fs.dirname(cfg) or ctx.dirname
+          end,
+        },
+
+        -- Prefer the project's own rubocop, run through bundler from the
+        -- project root, so formatting uses the version and plugins its
+        -- .rubocop.yml expects — a bare global rubocop stops with an error when
+        -- the config requires, say, rubocop-rails. Everywhere else, the global
+        -- rubocop gem. (conform's stock arguments follow either command.)
+        rubocop = {
+          command = function(_, ctx)
+            return bundled_rubocop_root(ctx.dirname) and "bundle" or "rubocop"
+          end,
+          prepend_args = function(_, ctx)
+            return bundled_rubocop_root(ctx.dirname) and { "exec", "rubocop" } or {}
+          end,
+          cwd = function(_, ctx)
+            return bundled_rubocop_root(ctx.dirname) or ctx.dirname
           end,
         },
       },

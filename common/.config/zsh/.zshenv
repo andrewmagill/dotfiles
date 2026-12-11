@@ -19,6 +19,12 @@ export PAGER="less"
 export HISTFILE="$XDG_STATE_HOME/zsh/history"
 export LESSHISTFILE="$XDG_STATE_HOME/less/history"
 [[ -d "$XDG_STATE_HOME/zsh" ]] || mkdir -p "$XDG_STATE_HOME/zsh"
+# Bundler (Ruby) keeps its per-user config, download cache and plugins in
+# ~/.bundle unless each is pointed elsewhere. (irb's history is moved by
+# ~/.config/irb/irbrc; RubyGems and RuboCop already follow XDG.)
+export BUNDLE_USER_CONFIG="$XDG_CONFIG_HOME/bundle/config"
+export BUNDLE_USER_CACHE="$XDG_CACHE_HOME/bundle"
+export BUNDLE_USER_PLUGIN="$XDG_DATA_HOME/bundle"
 
 # --- Installers that edit shell startup files ------------------------------
 # uv's installer (and `uv self update`) appends a PATH line to $ZDOTDIR/.zshrc —

@@ -34,6 +34,8 @@ readonly GITLEAKS_VERSION="8.30.1"         # on-demand full-history secret audit
 readonly RICH_VERSION="15.0.0"             # Markdown renderer behind `less` (lessfilter.sh)
 # The path is also spelled out in common/.config/less/lessfilter.sh — keep them in step.
 readonly RICH_VENV="${XDG_DATA_HOME:-$HOME/.local/share}/rich-venv"
+# Gems installed into the mise-managed Ruby (see install_ruby_gems).
+readonly RUBY_GEMS=(rubocop ruby-lsp)
 
 # Temp dirs are registered here and removed by cleanup() on EXIT, so a failed
 # curl/tar mid-install never leaves a stray directory behind.
@@ -333,6 +335,36 @@ install_rich() {
     || log "Rich install failed; skipping"
 }
 
+# Ruby's global gems: the tools an editor needs beside the language itself.
+#   rubocop    linter + formatter (conform.nvim runs it on save)
+#   ruby-lsp   language server (Neovim starts it from PATH — see lsp.lua)
+# Ruby itself — with RubyGems, Bundler, irb and rake — comes from mise
+# (common/.config/mise/config.toml). These gems have to be installed INTO that
+# Ruby, by that Ruby, so they are neither mise tools nor mason packages. Like
+# mason's tools they float to the latest release.
+#
+# Why here and not a mise hook: mise's default-gems file is deprecated, and a
+# tool `postinstall` that fails is never retried, leaving Ruby without its gems.
+# This step simply runs again on the next bootstrap.
+#
+#   $1  path to the mise binary
+install_ruby_gems() {
+  local mise_bin="$1"
+  "$mise_bin" which ruby >/dev/null 2>&1 || return 0   # no mise-managed Ruby here
+  # Already there? Then say nothing, like the other installers.
+  # shellcheck disable=SC2016  # the single-quoted text is Ruby, not shell
+  "$mise_bin" exec ruby -- ruby -e 'exit ARGV.all? { |g| Gem::Specification.find_all_by_name(g).any? }' \
+    "${RUBY_GEMS[@]}" 2>/dev/null && return 0
+  log "Installing Ruby gems: ${RUBY_GEMS[*]}"
+  # mise's own directory must be on PATH for this: every Ruby it installs
+  # carries a RubyGems plugin that calls `mise` BY NAME after a gem install, and
+  # bootstrap may be running without ~/.local/bin on PATH (see install_starship).
+  # Without it, `gem install` dies with "No such file or directory - mise".
+  PATH="${mise_bin%/*}:$PATH" "$mise_bin" exec ruby -- \
+    gem install --conservative --no-document "${RUBY_GEMS[@]}" \
+    || log "Ruby gem install failed; re-run bootstrap to retry"
+}
+
 # Wait briefly for the local PostgreSQL server to accept connections — it may
 # still be starting right after `systemctl enable --now` / `brew services start`.
 pg_wait_ready() {
@@ -568,8 +600,9 @@ main() {
   mise_bin="$(command -v mise 2>/dev/null || true)"
   [[ -z "${mise_bin:-}" && -x "$HOME/.local/bin/mise" ]] && mise_bin="$HOME/.local/bin/mise"
   if [[ -n "${mise_bin:-}" ]]; then
-    log "Installing language runtimes via mise (node, …)"
+    log "Installing language runtimes via mise (node, ruby, …)"
     "$mise_bin" install || true
+    install_ruby_gems "$mise_bin"
   fi
 
   # Bring Neovim's plugins to the lockfile's pins (config is stowed by now).

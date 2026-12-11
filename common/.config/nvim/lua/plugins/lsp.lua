@@ -48,6 +48,16 @@ return {
       -- root marker), but it's pre-1.0 and twice-renamed, so we're waiting.
     }
 
+    -- Servers that come from the language's own toolchain on PATH, NOT from
+    -- mason:  server name = the executable to look for.
+    -- ruby-lsp is a gem, so it has to be installed into — and run by — the Ruby
+    -- a project uses; a mason copy would be tied to whichever Ruby built it.
+    -- bootstrap.sh installs it into the mise-managed Ruby (install_ruby_gems).
+    -- Start nvim from a shell where mise is active so it is on PATH.
+    local path_servers = {
+      ruby_lsp = "ruby-lsp",  -- Ruby (lints with RuboCop when the project bundles it)
+    }
+
     -- Ensure the servers are installed (lua_ls ships as a prebuilt binary, so no
     -- extra language toolchain is required).
     require("mason-lspconfig").setup({
@@ -65,6 +75,16 @@ return {
       cfg.capabilities = capabilities
       vim.lsp.config(name, cfg)
       vim.lsp.enable(name)
+    end
+
+    -- The PATH servers: enable each only where its executable exists, so a
+    -- machine (or a project Ruby) without it stays quiet instead of reporting a
+    -- failed spawn every time a file of that type is opened.
+    for name, exe in pairs(path_servers) do
+      if vim.fn.executable(exe) == 1 then
+        vim.lsp.config(name, { capabilities = capabilities })
+        vim.lsp.enable(name)
+      end
     end
 
     -- Buffer-local keymaps, applied when ANY server attaches to a buffer.

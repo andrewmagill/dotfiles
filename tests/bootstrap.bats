@@ -307,6 +307,71 @@ _install_rich() {
   [[ "$output" == *"Rich install failed"* ]]
 }
 
+# --- install_ruby_gems --------------------------------------------------------
+# `mise` is always a fake here, so no real Ruby or gem is touched.
+
+# A fake mise at $work/bin/mise that logs every call to $calls and exits with:
+#   $1  for `mise which ruby`                    (0 = a mise-managed Ruby exists)
+#   $2  for the "are the gems installed?" probe  (0 = yes)
+#   $3  for `gem install`, after logging the PATH it was given
+_fake_mise() {
+  work="$(mktemp -d)"
+  mkdir -p "$work/bin"
+  calls="$work/calls"
+  cat > "$work/bin/mise" <<EOF
+#!/bin/sh
+echo "mise \$*" >> "$calls"
+[ "\$1" = which ] && exit $1
+[ "\$1" = exec ] && [ "\$4" = ruby ] && exit $2
+if [ "\$1" = exec ] && [ "\$4" = gem ]; then echo "PATH=\$PATH" >> "$calls"; exit $3; fi
+exit 0
+EOF
+  chmod +x "$work/bin/mise"
+}
+
+@test "install_ruby_gems is a no-op without a mise-managed Ruby (mocked)" {
+  _fake_mise 1 1 0
+  run install_ruby_gems "$work/bin/mise"
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$log" = "mise which ruby" ]
+}
+
+@test "install_ruby_gems is silent when the gems are already installed (mocked)" {
+  _fake_mise 0 0 0
+  run install_ruby_gems "$work/bin/mise"
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ "$log" != *"gem install"* ]]
+}
+
+@test "install_ruby_gems installs missing gems with mise's directory on PATH (mocked)" {
+  # PATH deliberately lacks the fake's directory: the RubyGems plugin mise puts
+  # in each Ruby runs `mise` by name, so the function must add it itself.
+  _fake_mise 0 1 0
+  PATH="/usr/bin:/bin" run install_ruby_gems "$work/bin/mise"
+  local log; log="$(cat "$calls")"
+  local bindir="$work/bin"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Installing Ruby gems: rubocop ruby-lsp"* ]]
+  [[ "$log" == *"mise exec ruby -- gem install --conservative --no-document rubocop ruby-lsp"* ]]
+  [[ "$log" == *"PATH=$bindir:/usr/bin:/bin"* ]]
+}
+
+@test "install_ruby_gems survives a failing gem install (mocked)" {
+  # main() runs under set -e, so a failure must log, not abort bootstrap.
+  _fake_mise 0 1 1
+  run install_ruby_gems "$work/bin/mise"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Ruby gem install failed"* ]]
+}
+
 @test "sourcing bootstrap.sh does not run main (the guard works)" {
   # If sourcing ran main it would emit logs / try to install. It must not.
   run bash -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && echo SOURCED_OK"
