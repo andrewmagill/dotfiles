@@ -6,7 +6,7 @@
 # Detects the OS (and, on Linux, the package manager and whether it's under WSL),
 # installs packages from packages/, installs pinned prebuilt tools that aren't
 # packaged (Neovim, Starship, mise, git-delta, AWS CLI, sqlcmd, ripsecrets,
-# gitleaks, Claude Code) and the Sono font, then stows the right layers into $HOME
+# gitleaks, Rich, Claude Code) and the Sono font, then stows the right layers into $HOME
 # and checks Neovim's plugins out at the commits pinned in lazy-lock.json.
 #
 # Re-run it after every `git pull` — that is what applies new layer files and
@@ -31,6 +31,9 @@ readonly DELTA_VERSION="0.19.2"            # git-delta: not packaged for Rocky/E
 readonly SQLCMD_VERSION="v1.10.0"          # go-sqlcmd: modern single-binary sqlcmd
 readonly RIPSECRETS_VERSION="0.1.11"       # pre-commit secret scanner (see .githooks/)
 readonly GITLEAKS_VERSION="8.30.1"         # on-demand full-history secret audits
+readonly RICH_VERSION="15.0.0"             # Markdown renderer behind `less` (lessfilter.sh)
+# The path is also spelled out in common/.config/less/lessfilter.sh — keep them in step.
+readonly RICH_VENV="${XDG_DATA_HOME:-$HOME/.local/share}/rich-venv"
 
 # Temp dirs are registered here and removed by cleanup() on EXIT, so a failed
 # curl/tar mid-install never leaves a stray directory behind.
@@ -310,6 +313,26 @@ install_gitleaks() {
   fi
 }
 
+# Rich: renders Markdown for `less` (see common/.config/less/lessfilter.sh). It
+# is a Python library, not a binary, so it gets its own small virtualenv: user-
+# space, the same pinned version on every machine, and independent of what each
+# OS happens to package (apt has python3-rich; macOS has nothing). Without it
+# `less notes.md` simply shows highlighted source, as before.
+# To move the pin, change RICH_VERSION and re-run bootstrap.
+install_rich() {
+  local py="$RICH_VENV/bin/python"
+  if [[ "$("$py" -c 'import importlib.metadata as m; print(m.version("rich"))' 2>/dev/null)" == "$RICH_VERSION" ]]; then
+    return  # already at the pinned version
+  fi
+  command -v python3 >/dev/null 2>&1 || { log "python3 missing; skipping Rich"; return; }
+  log "Installing Rich ${RICH_VERSION} to ${RICH_VENV}"
+  # --clear rebuilds from scratch, so a virtualenv left pointing at a Python the
+  # OS has since replaced is repaired rather than reused.
+  python3 -m venv --clear "$RICH_VENV" || { log "python3 -m venv failed; skipping Rich"; return; }
+  "$py" -m pip install --quiet --disable-pip-version-check "rich==${RICH_VERSION}" \
+    || log "Rich install failed; skipping"
+}
+
 # Wait briefly for the local PostgreSQL server to accept connections — it may
 # still be starting right after `systemctl enable --now` / `brew services start`.
 pg_wait_ready() {
@@ -503,6 +526,7 @@ main() {
     Darwin)
       install_macos_packages
       install_neovim
+      install_rich
       install_antidote
       install_fonts
       install_claude_code
@@ -519,6 +543,7 @@ main() {
       install_sqlcmd
       install_ripsecrets
       install_gitleaks
+      install_rich
       install_claude_code
       if is_wsl; then
         stow_layers common linux wsl

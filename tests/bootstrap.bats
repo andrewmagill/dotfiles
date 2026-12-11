@@ -217,6 +217,96 @@ _in_fixture() {
   [[ "$output" == *"uncommitted changes"* ]]
 }
 
+# --- install_rich -------------------------------------------------------------
+# RICH_VENV is fixed when bootstrap.sh is sourced, so these tests source a fresh
+# copy in a child bash with XDG_DATA_HOME inside a throwaway directory. PATH
+# holds only fakes plus the few real tools the fakes and bootstrap.sh call, so
+# the real python3, pip and the real Rich virtualenv are never touched.
+
+_rich_fixture() {
+  work="$(mktemp -d)"
+  mkdir -p "$work/bin" "$work/data"
+  venv="$work/data/rich-venv"
+  calls="$work/calls"
+  local tool
+  for tool in dirname mkdir chmod; do ln -s "$(command -v "$tool")" "$work/bin/$tool"; done
+  pinned="$(bash -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && echo \"\$RICH_VERSION\"")"
+}
+
+# A fake python3 that logs its arguments and, like `python3 -m venv DIR`, leaves
+# a DIR/bin/python behind — itself a fake that logs and then runs "$1".
+_fake_python3() {
+  cat > "$work/bin/python3" <<EOF
+#!/bin/sh
+echo "python3 \$*" >> "$calls"
+for dir; do :; done
+mkdir -p "\$dir/bin"
+printf '#!/bin/sh\necho "venv-python \$*" >> "$calls"\n%s\n' '$1' > "\$dir/bin/python"
+chmod +x "\$dir/bin/python"
+EOF
+  chmod +x "$work/bin/python3"
+}
+
+_install_rich() {
+  XDG_DATA_HOME="$work/data" PATH="$work/bin" \
+    run "$BASH" -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && install_rich"
+}
+
+@test "install_rich builds the virtualenv and installs the pinned version (mocked)" {
+  _rich_fixture
+  _fake_python3 "exit 0"
+  _install_rich
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$log" == *"python3 -m venv --clear $venv"* ]]
+  [[ "$log" == *"venv-python -m pip install --quiet --disable-pip-version-check rich==$pinned"* ]]
+}
+
+@test "install_rich is a no-op when the pinned version is already there (mocked)" {
+  _rich_fixture
+  _fake_python3 "exit 0"
+  mkdir -p "$venv/bin"
+  printf '#!/bin/sh\necho "%s"\n' "$pinned" > "$venv/bin/python"; chmod +x "$venv/bin/python"
+  _install_rich
+  local touched=no; [ -e "$calls" ] && touched=yes
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$touched" = no ]
+}
+
+@test "install_rich rebuilds a virtualenv holding a different version (mocked)" {
+  _rich_fixture
+  _fake_python3 "exit 0"
+  mkdir -p "$venv/bin"
+  printf '#!/bin/sh\necho "0.0.1"\n' > "$venv/bin/python"; chmod +x "$venv/bin/python"
+  _install_rich
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$log" == *"python3 -m venv --clear $venv"* ]]
+  [[ "$log" == *"rich==$pinned"* ]]
+}
+
+@test "install_rich skips with a message when python3 is missing (mocked)" {
+  _rich_fixture
+  _install_rich
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"python3 missing; skipping Rich"* ]]
+}
+
+@test "install_rich survives a failing pip (mocked)" {
+  # main() runs under set -e, so a failed download must log, not abort bootstrap.
+  _rich_fixture
+  _fake_python3 "exit 1"
+  _install_rich
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Rich install failed"* ]]
+}
+
 @test "sourcing bootstrap.sh does not run main (the guard works)" {
   # If sourcing ran main it would emit logs / try to install. It must not.
   run bash -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && echo SOURCED_OK"

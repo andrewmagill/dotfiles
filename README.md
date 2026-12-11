@@ -74,7 +74,7 @@ To link by hand instead:
 | **Editor** | Neovim (pinned **0.11.7**) | lazy.nvim; LSP via mason + lspconfig (lua_ls, TypeScript); blink.cmp completion; Treesitter; Telescope; kanagawa colorscheme |
 | **Runtimes** | mise | tool versions declared in `~/.config/mise/config.toml` (Node LTS today) |
 | **Terminals** | Alacritty, kitty, WezTerm, Windows Terminal | all themed with the **SeaShells** palette |
-| **Pager / diff** | bat, git-delta | syntax highlighting in `less`, `man`, and `git diff/show` — kanagawa theme matching Neovim |
+| **Pager / diff** | bat, git-delta, Rich | `less FILE.md` shows rendered Markdown; syntax highlighting in `less`, `man`, and `git diff/show` — kanagawa theme matching Neovim |
 | **Font** | OpenDyslexic Nerd Font | installed per-OS, selected in each terminal |
 
 **How things get installed.** Packaged tools come from each OS's list under
@@ -84,6 +84,23 @@ git-delta** — are installed as **pinned prebuilt binaries** into `~/.local/bin
 (v2)** follows the same user-space approach — Homebrew on macOS, AWS's official
 v2 installer into `~/.local/bin` on Linux — so no machine falls back to the
 distro's older v1.
+
+**Markdown in `less`.** `less notes.md` shows the document rendered — headings,
+lists, tables, highlighted code — instead of its source. `less` itself can't
+render anything; it runs every file argument through
+`~/.config/less/lessfilter.sh` first (the `LESSOPEN` hook), which sends Markdown
+to [Rich](https://github.com/Textualize/rich) and everything else to bat. Rich is
+a Python library, so bootstrap installs a pinned copy into its own virtualenv
+(`~/.local/share/rich-venv`) — the same version on every machine, whatever the
+OS packages. Worth knowing:
+
+- Only file arguments are rendered. Piped input (`cmd | less`, `git`, `man`) is
+  left alone.
+- `less -L notes.md` skips the filter and shows the source.
+- The text is wrapped to the terminal's width when the file is opened; resizing
+  the window afterwards does not re-wrap it.
+- On a machine where the virtualenv is missing, Markdown falls back to bat's
+  highlighted source.
 
 > **Why Neovim is pinned to 0.11.7:** nvim-treesitter's frozen `master` branch is
 > incompatible with Neovim 0.12's treesitter core (it breaks markdown
