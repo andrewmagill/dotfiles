@@ -21,7 +21,7 @@ return {
     -- Ensure the formatter binaries are installed (prettier supports range
     -- formatting, which the airtight save below relies on).
     require("mason-tool-installer").setup({
-      ensure_installed = { "prettier", "stylua", "sqlfluff" },
+      ensure_installed = { "prettier", "stylua" },
     })
 
     local conform = require("conform")
@@ -39,7 +39,8 @@ return {
 
     -- prettier covers the web set; stylua for our Lua config. Grow this map as
     -- we add languages (black/ruff, csharpier, shfmt, …). rubocop is not a
-    -- mason tool: it is a gem in the mise-managed Ruby (see bootstrap.sh).
+    -- mason tool: it is a gem in the mise-managed Ruby (see bootstrap.sh). Nor
+    -- is sqlfluff: bootstrap installs a pinned copy with uv.
     conform.setup({
       formatters_by_ft = {
         lua = { "stylua" },
@@ -73,17 +74,33 @@ return {
           end,
         },
 
-        -- sqlfluff needs a dialect (tsql / postgres / sqlite / …). Use the
-        -- project's .sqlfluff when one exists — run from its directory so
-        -- stdin-mode config discovery finds it, and do NOT pass --dialect
-        -- (the CLI flag would override the file). Otherwise fall back to
-        -- plain ANSI so formatting still works on stray SQL files.
+        -- sqlfluff: run the pinned copy bootstrap installs with uv, by its path
+        -- in ~/.local/bin — not a mason one, which would come first on Neovim's
+        -- PATH — so the editor and the shell format identically. Fall back to
+        -- PATH where bootstrap has not run.
+        --
+        -- It needs a dialect (tsql / postgres / sqlite / …), and that comes
+        -- from config: the project's .sqlfluff when one exists — run from its
+        -- directory so stdin-mode config discovery finds it — otherwise the
+        -- user config in $XDG_CONFIG_HOME/sqlfluff, which sqlfluff reads from
+        -- anywhere. Do NOT pass --dialect in either case (the CLI flag would
+        -- override the file). With neither, fall back to plain ANSI so
+        -- formatting still works on stray SQL files.
         sqlfluff = {
+          command = function()
+            local pinned = vim.fn.expand("~/.local/bin/sqlfluff")
+            return vim.uv.fs_stat(pinned) and pinned or "sqlfluff"
+          end,
           args = function(_, ctx)
-            local cfg = vim.fs.find(".sqlfluff", { path = ctx.dirname, upward = true })[1]
-            if cfg then return { "format", "-" } end
+            local project_cfg = vim.fs.find(".sqlfluff", { path = ctx.dirname, upward = true })[1]
+            local config_home = vim.env.XDG_CONFIG_HOME or vim.fn.expand("~/.config")
+            local user_cfg = vim.uv.fs_stat(config_home .. "/sqlfluff/.sqlfluff")
+            if project_cfg or user_cfg then return { "format", "-" } end
             return { "format", "--dialect=ansi", "-" }
           end,
+          -- `sqlfluff format` exits 1 when violations remain that it cannot
+          -- fix; the formatted text is still on stdout.
+          exit_codes = { 0, 1 },
           cwd = function(_, ctx)
             local cfg = vim.fs.find(".sqlfluff", { path = ctx.dirname, upward = true })[1]
             return cfg and vim.fs.dirname(cfg) or ctx.dirname
@@ -109,6 +126,17 @@ return {
       },
     })
 
+    -- How long one formatter run may take on save before conform gives up and
+    -- the file is written as it stands. conform's default, one second, suits
+    -- everything here except sqlfluff: about 1.5 s for a 7 KB T-SQL file, up to
+    -- 10 s for some procedures of that size, and tens of seconds past 20 KB.
+    -- Ten seconds covers small files; for a large one use <leader>f, which
+    -- formats SQL in the background. Each changed hunk is its own run.
+    local save_timeout_ms = { sql = 10000 }
+    local function save_timeout(bufnr)
+      return save_timeout_ms[vim.bo[bufnr].filetype] or 1000
+    end
+
     -- Format only the git-changed line ranges in `bufnr`, bottom-to-top.
     local function format_changed(bufnr)
       local ok, gs = pcall(require, "gitsigns")
@@ -116,7 +144,7 @@ return {
 
       -- No git baseline (untracked / not in a repo): the whole file is "yours".
       if hunks == nil then
-        conform.format({ bufnr = bufnr, async = false, lsp_format = "never" })
+        conform.format({ bufnr = bufnr, async = false, lsp_format = "never", timeout_ms = save_timeout(bufnr) })
         return
       end
 
@@ -136,7 +164,9 @@ return {
       -- the (pre-format) line numbers of ranges above them.
       table.sort(ranges, function(a, b) return a.start[1] > b.start[1] end)
       for _, range in ipairs(ranges) do
-        conform.format({ bufnr = bufnr, async = false, lsp_format = "never", range = range })
+        conform.format({
+          bufnr = bufnr, async = false, lsp_format = "never", range = range, timeout_ms = save_timeout(bufnr),
+        })
       end
     end
 
@@ -150,8 +180,16 @@ return {
     })
 
     -- Manual, deliberate format: whole buffer (normal) or selection (visual).
+    -- SQL runs in the background, because sqlfluff can take a minute or more on
+    -- a large file; the result is applied when it arrives, unless the buffer
+    -- changed in the meantime.
     vim.keymap.set({ "n", "x" }, "<leader>f", function()
-      conform.format({ async = false, lsp_format = "never" })
+      local in_background = vim.bo.filetype == "sql"
+      conform.format({ async = in_background, lsp_format = "never" }, function(err, did_edit)
+        if in_background and not err then
+          vim.notify(did_edit and "sqlfluff: formatted" or "sqlfluff: nothing to change")
+        end
+      end)
     end, { desc = "Format buffer / selection" })
 
     -- Toggle format-on-save.

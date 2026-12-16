@@ -6,7 +6,8 @@
 # Detects the OS (and, on Linux, the package manager and whether it's under WSL),
 # installs packages from packages/, installs pinned prebuilt tools that aren't
 # packaged (Neovim, Starship, mise, git-delta, AWS CLI, sqlcmd, ripsecrets,
-# gitleaks, Rich, Claude Code) and the Sono font, then stows the right layers into $HOME
+# gitleaks, uv, Rich, SQLFluff, Claude Code; on WSL also the Azure CLI) and the
+# Sono font, then stows the right layers into $HOME
 # and checks Neovim's plugins out at the commits pinned in lazy-lock.json.
 #
 # Re-run it after every `git pull` — that is what applies new layer files and
@@ -34,6 +35,9 @@ readonly GITLEAKS_VERSION="8.30.1"         # on-demand full-history secret audit
 readonly RICH_VERSION="15.0.0"             # Markdown renderer behind `less` (lessfilter.sh)
 # The path is also spelled out in common/.config/less/lessfilter.sh — keep them in step.
 readonly RICH_VENV="${XDG_DATA_HOME:-$HOME/.local/share}/rich-venv"
+readonly UV_VERSION="0.12.9"               # installs the Python tools below (Rich, SQLFluff, Azure CLI)
+readonly SQLFLUFF_VERSION="4.3.0"          # SQL linter + formatter, for the shell and Neovim
+readonly AZURE_CLI_VERSION="2.90.0"        # az: work tooling, WSL only
 # Gems installed into the mise-managed Ruby (see install_ruby_gems).
 readonly RUBY_GEMS=(rubocop ruby-lsp)
 
@@ -315,24 +319,100 @@ install_gitleaks() {
   fi
 }
 
+# uv: installs Python command-line tools, each into its own environment with an
+# interpreter uv fetches for it, so nothing depends on which python3 the OS
+# ships (see install_sqlfluff). brew has it; Linux gets the pinned release
+# binary together with its companion `uvx`.
+install_uv() {
+  command -v uv >/dev/null 2>&1 && return
+  [[ -x "$HOME/.local/bin/uv" ]] && return
+  [[ "$(uname -s)" == "Darwin" ]] && return   # Brewfile provides it
+  local arch
+  case "$(uname -m)" in
+    x86_64)        arch="x86_64-unknown-linux-gnu" ;;
+    aarch64|arm64) arch="aarch64-unknown-linux-gnu" ;;
+    *) log "Unknown arch $(uname -m); skipping uv"; return ;;
+  esac
+  local pkg="uv-${arch}"
+  log "Installing uv ${UV_VERSION} to ~/.local/bin"
+  local tmp; tmp="$(mktemp -d)"; TMPDIRS+=("$tmp")
+  if curl -fsSL -o "$tmp/uv.tar.gz" \
+      "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${pkg}.tar.gz"; then
+    tar -xzf "$tmp/uv.tar.gz" -C "$tmp"
+    mkdir -p "$HOME/.local/bin"
+    install -m 0755 "$tmp/$pkg/uv" "$tmp/$pkg/uvx" "$HOME/.local/bin/"
+  else
+    log "uv download failed; skipping"
+  fi
+}
+
+# Print the path to uv; fail, printing nothing, when it is not installed.
+# Checks ~/.local/bin as well as PATH, because bootstrap may be running without
+# ~/.local/bin on PATH (see install_starship).
+uv_path() {
+  command -v uv 2>/dev/null && return
+  [[ -x "$HOME/.local/bin/uv" ]] || return 1
+  printf '%s\n' "$HOME/.local/bin/uv"
+}
+
 # Rich: renders Markdown for `less` (see common/.config/less/lessfilter.sh). It
 # is a Python library, not a binary, so it gets its own small virtualenv: user-
 # space, the same pinned version on every machine, and independent of what each
-# OS happens to package (apt has python3-rich; macOS has nothing). Without it
-# `less notes.md` simply shows highlighted source, as before.
+# OS happens to package (apt has python3-rich; macOS has nothing). uv builds the
+# virtualenv and picks its interpreter, so the OS's python3 is not involved. It
+# cannot be a `uv tool` like SQLFluff below: those must ship a command, and
+# Rich ships none. Without it `less notes.md` simply shows highlighted source.
 # To move the pin, change RICH_VERSION and re-run bootstrap.
 install_rich() {
   local py="$RICH_VENV/bin/python"
   if [[ "$("$py" -c 'import importlib.metadata as m; print(m.version("rich"))' 2>/dev/null)" == "$RICH_VERSION" ]]; then
     return  # already at the pinned version
   fi
-  command -v python3 >/dev/null 2>&1 || { log "python3 missing; skipping Rich"; return; }
+  local uv_bin
+  uv_bin="$(uv_path)" || { log "uv missing; skipping Rich"; return; }
   log "Installing Rich ${RICH_VERSION} to ${RICH_VENV}"
-  # --clear rebuilds from scratch, so a virtualenv left pointing at a Python the
-  # OS has since replaced is repaired rather than reused.
-  python3 -m venv --clear "$RICH_VENV" || { log "python3 -m venv failed; skipping Rich"; return; }
-  "$py" -m pip install --quiet --disable-pip-version-check "rich==${RICH_VERSION}" \
+  # --clear rebuilds from scratch, so a virtualenv left pointing at a Python
+  # that has since been replaced is repaired rather than reused.
+  "$uv_bin" venv --quiet --clear "$RICH_VENV" || { log "uv venv failed; skipping Rich"; return; }
+  "$uv_bin" pip install --quiet --python "$py" "rich==${RICH_VERSION}" \
     || log "Rich install failed; skipping"
+}
+
+# SQLFluff: SQL linter and formatter, the same pinned version for the shell and
+# for Neovim (conform.nvim formats the changed lines of a SQL file with it on
+# save — see conform.lua). uv installs it into its own environment and links
+# `sqlfluff` into ~/.local/bin, along with `diff-quality` (the changed-lines-only
+# lint report) from the diff-cover package SQLFluff depends on. Unlike Rich it
+# can be a uv tool because it ships a command; Rich is only a library.
+#
+# Which SQL dialect a machine defaults to is config, not install: PostgreSQL in
+# common/.config/sqlfluff/.sqlfluff, overridden to T-SQL on WSL by the
+# pyproject.toml the wsl/ layer links beside it.
+# To move the pin, change SQLFLUFF_VERSION and re-run bootstrap.
+install_sqlfluff() {
+  local uv_bin
+  uv_bin="$(uv_path)" || { log "uv missing; skipping SQLFluff"; return; }
+  # `uv tool list` names each tool as "<name> v<version>".
+  "$uv_bin" tool list 2>/dev/null | grep -qxF "sqlfluff v${SQLFLUFF_VERSION}" && return
+  log "Installing SQLFluff ${SQLFLUFF_VERSION} with uv"
+  # --force replaces another version, and a `sqlfluff` that reached ~/.local/bin
+  # some other way.
+  "$uv_bin" tool install --quiet --force "sqlfluff==${SQLFLUFF_VERSION}" \
+      --with-executables-from diff-cover \
+    || log "SQLFluff install failed; skipping"
+}
+
+# Azure CLI (`az`): for the Azure DevOps work on the WSL machine, so main() calls
+# this there and nowhere else. Installed from PyPI with uv, like SQLFluff, in
+# place of Microsoft's apt repository: user-space, pinned, no sudo.
+# To move the pin, change AZURE_CLI_VERSION and re-run bootstrap.
+install_azure_cli() {
+  local uv_bin
+  uv_bin="$(uv_path)" || { log "uv missing; skipping the Azure CLI"; return; }
+  "$uv_bin" tool list 2>/dev/null | grep -qxF "azure-cli v${AZURE_CLI_VERSION}" && return
+  log "Installing the Azure CLI ${AZURE_CLI_VERSION} with uv"
+  "$uv_bin" tool install --quiet --force "azure-cli==${AZURE_CLI_VERSION}" \
+    || log "Azure CLI install failed; skipping"
 }
 
 # Ruby's global gems: the tools an editor needs beside the language itself.
@@ -559,6 +639,7 @@ main() {
       install_macos_packages
       install_neovim
       install_rich
+      install_sqlfluff
       install_antidote
       install_fonts
       install_claude_code
@@ -575,9 +656,12 @@ main() {
       install_sqlcmd
       install_ripsecrets
       install_gitleaks
+      install_uv
       install_rich
+      install_sqlfluff
       install_claude_code
       if is_wsl; then
+        install_azure_cli           # work tooling: the WSL machine only
         stow_layers common linux wsl
       else
         install_fonts               # Linux desktop only (WSL fonts live on Windows)

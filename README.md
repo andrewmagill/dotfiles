@@ -75,6 +75,7 @@ To link by hand instead:
 | **Runtimes** | mise | tool versions declared in `~/.config/mise/config.toml` (Node and Ruby today); also the per-project version manager |
 | **Terminals** | Alacritty, kitty, WezTerm, Windows Terminal | all themed with the **SeaShells** palette |
 | **Pager / diff** | bat, git-delta, Rich | `less FILE.md` shows rendered Markdown; syntax highlighting in `less`, `man`, and `git diff/show` — kanagawa theme matching Neovim |
+| **SQL** | SQLFluff (pinned) | lint and format from the shell; Neovim formats changed lines on save; PostgreSQL by default, T-SQL on WSL |
 | **Font** | OpenDyslexic Nerd Font | installed per-OS, selected in each terminal |
 
 **How things get installed.** Packaged tools come from each OS's list under
@@ -90,9 +91,9 @@ lists, tables, highlighted code — instead of its source. `less` itself can't
 render anything; it runs every file argument through
 `~/.config/less/lessfilter.sh` first (the `LESSOPEN` hook), which sends Markdown
 to [Rich](https://github.com/Textualize/rich) and everything else to bat. Rich is
-a Python library, so bootstrap installs a pinned copy into its own virtualenv
-(`~/.local/share/rich-venv`) — the same version on every machine, whatever the
-OS packages. Worth knowing:
+a Python library, so bootstrap has [uv](https://docs.astral.sh/uv/) build it a
+virtualenv of its own (`~/.local/share/rich-venv`) with a pinned copy — the same
+version on every machine, whatever Python and packages the OS has. Worth knowing:
 
 - Only file arguments are rendered. Piped input (`cmd | less`, `git`, `man`) is
   left alone.
@@ -130,6 +131,32 @@ Ruby it was installed into. Worth knowing:
 - Gems with C extensions compile with the `gcc` and `make` from the package
   lists (Xcode's tools on macOS).
 
+**Python tools.** Bootstrap installs these with uv, each pinned and in an
+environment of its own with an interpreter uv picks, so none of them depends on
+the OS's Python: Rich (above), SQLFluff, and — on WSL only — the Azure CLI. uv
+itself is a pinned binary on Linux and comes from Homebrew on macOS. SQLFluff
+and the Azure CLI are `uv tool`s, with their commands linked into
+`~/.local/bin`; Rich ships no command, so uv builds it a plain virtualenv.
+
+**SQL.** SQLFluff is on `PATH` as `sqlfluff`, with `diff-quality` beside it,
+and Neovim runs that same copy to format the changed lines of a SQL file on
+save. Worth knowing:
+
+- The dialect is config, not install. `~/.config/sqlfluff/.sqlfluff` (from
+  `common/`) sets PostgreSQL and switches off the rules that rewrite code rather
+  than layout. On WSL a `pyproject.toml` beside it (from `wsl/`) overrides the
+  dialect to T-SQL: SQLFluff reads every config file in that folder, and
+  `pyproject.toml` takes precedence.
+- A project in another dialect needs its own `.sqlfluff` holding one setting,
+  `dialect = ...`. Where the team does not use SQLFluff, list that file in the
+  project's `.git/info/exclude` rather than committing it.
+- `diff-quality --violations sqlfluff --compare-branch origin/main` reports
+  problems only on the lines a branch changed.
+- SQLFluff is slow on large files: a second or two for a small one, tens of
+  seconds past 20 KB. On save it gets ten seconds per changed hunk, after which
+  the file is written as it stands. `<leader>f` formats SQL in the background
+  instead and applies the result when it arrives.
+
 > **Why Neovim is pinned to 0.11.7:** nvim-treesitter's frozen `master` branch is
 > incompatible with Neovim 0.12's treesitter core (it breaks markdown
 > highlighting). We'll un-pin once we migrate to nvim-treesitter's `main` branch.
@@ -151,7 +178,7 @@ files to the same directories `common/` fills:
 | `common/` | every machine      | everything shared |
 | `linux/` | Rocky desktop, WSL  | `zsh/conf.d/60-linux.zsh` — `xdg-open`, GNU `ls` color flag |
 | `macos/` | macOS               | `zsh/env.d/10-macos.zsh` — Homebrew, keg-only PostgreSQL on `PATH`; `zsh/conf.d/60-macos.zsh` — `open`, BSD `ls` color flag; `git/identity` |
-| `wsl/`   | WSL (on top of `linux/`) | `zsh/conf.d/70-wsl.zsh` — an `open` that hands paths to Windows; `git/identity` |
+| `wsl/`   | WSL (on top of `linux/`) | `zsh/conf.d/70-wsl.zsh` — an `open` that hands paths to Windows; `git/identity`; `sqlfluff/pyproject.toml` — T-SQL as the SQLFluff dialect |
 
 Shared files stay free of per-OS branches by exposing a *drop-in directory*
 instead: `.zshrc` sources `conf.d/*.zsh`, `.zshenv` sources `env.d/*.zsh`, and

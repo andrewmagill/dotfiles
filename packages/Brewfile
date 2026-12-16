@@ -36,6 +36,9 @@ brew "gitleaks"
 # sqlcmd (go-sqlcmd): modern single-binary SQL Server CLI — no ODBC/EULA. On
 # Linux, bootstrap.sh installs the pinned release binary (see install_sqlcmd()).
 brew "sqlcmd"
+# uv: installs Python tools into their own environments; bootstrap uses it for
+# Rich and SQLFluff (see install_rich(), install_sqlfluff()). Linux: see install_uv().
+brew "uv"
 
 # PostgreSQL 16 — matches the version Rocky 10 and Ubuntu 24.04 ship. Versioned
 # formulas are keg-only (not linked into /opt/homebrew/bin); .zshenv adds

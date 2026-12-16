@@ -1,0 +1,7 @@
+# WSL work machine only: SQL Server is the day-to-day database here, so SQLFluff defaults to T-SQL.
+#
+# SQLFluff reads every config file in ~/.config/sqlfluff, and pyproject.toml takes precedence over the
+# .sqlfluff that common/ links beside this file. So this overrides the dialect and nothing else: the
+# rule exclusions in .sqlfluff still apply.
+[tool.sqlfluff.core]
+dialect = "tsql"

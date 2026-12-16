@@ -217,58 +217,104 @@ _in_fixture() {
   [[ "$output" == *"uncommitted changes"* ]]
 }
 
-# --- install_rich -------------------------------------------------------------
-# RICH_VENV is fixed when bootstrap.sh is sourced, so these tests source a fresh
-# copy in a child bash with XDG_DATA_HOME inside a throwaway directory. PATH
-# holds only fakes plus the few real tools the fakes and bootstrap.sh call, so
-# the real python3, pip and the real Rich virtualenv are never touched.
+# --- uv and the tools it installs: Rich, SQLFluff, the Azure CLI --------------
+# `uv` is always a fake here. Each installer runs in a child bash whose HOME,
+# XDG_DATA_HOME and PATH sit inside a throwaway directory (RICH_VENV is fixed
+# when bootstrap.sh is sourced, hence the fresh copy), so the real uv, its
+# tools, the real Rich virtualenv and ~/.local/bin are never touched.
 
-_rich_fixture() {
+# Value of a constant from bootstrap.sh.
+_const() {
+  bash -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && echo \"\$$1\""
+}
+
+_uv_fixture() {
   work="$(mktemp -d)"
-  mkdir -p "$work/bin" "$work/data"
-  venv="$work/data/rich-venv"
+  mkdir -p "$work/bin" "$work/data" "$work/home"
   calls="$work/calls"
   local tool
-  for tool in dirname mkdir chmod; do ln -s "$(command -v "$tool")" "$work/bin/$tool"; done
-  pinned="$(bash -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && echo \"\$RICH_VERSION\"")"
+  for tool in dirname mkdir chmod grep; do ln -s "$(command -v "$tool")" "$work/bin/$tool"; done
 }
 
-# A fake python3 that logs its arguments and, like `python3 -m venv DIR`, leaves
-# a DIR/bin/python behind — itself a fake that logs and then runs "$1".
-_fake_python3() {
-  cat > "$work/bin/python3" <<EOF
+# A fake uv that logs every call to $calls.
+#   $1  what `uv tool list` prints (the tools already installed)
+#   $2  exit status of `uv tool install` and of `uv pip install`
+#   $3  directory to put it in (default: $work/bin, which is on PATH)
+# Like the real one, `uv venv DIR` leaves a DIR/bin/python behind (a stub).
+_fake_uv() {
+  local dir="${3:-$work/bin}"
+  mkdir -p "$dir"
+  cat > "$dir/uv" <<EOF
 #!/bin/sh
-echo "python3 \$*" >> "$calls"
-for dir; do :; done
-mkdir -p "\$dir/bin"
-printf '#!/bin/sh\necho "venv-python \$*" >> "$calls"\n%s\n' '$1' > "\$dir/bin/python"
-chmod +x "\$dir/bin/python"
+echo "uv \$*" >> "$calls"
+if [ "\$1 \$2" = "tool list" ]; then printf '%s\n' "$1"; exit 0; fi
+if [ "\$1 \$2" = "tool install" ] || [ "\$1 \$2" = "pip install" ]; then exit $2; fi
+if [ "\$1" = venv ]; then
+  for dir; do :; done
+  mkdir -p "\$dir/bin"
+  printf '#!/bin/sh\n' > "\$dir/bin/python"
+  chmod +x "\$dir/bin/python"
+fi
+exit 0
 EOF
-  chmod +x "$work/bin/python3"
+  chmod +x "$dir/uv"
 }
 
-_install_rich() {
-  XDG_DATA_HOME="$work/data" PATH="$work/bin" \
-    run "$BASH" -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && install_rich"
+# Run one installer from a fresh copy of bootstrap.sh inside the fixture.
+_run_installer() {
+  XDG_DATA_HOME="$work/data" HOME="$work/home" PATH="$work/bin" \
+    run "$BASH" -c "source '${BATS_TEST_DIRNAME}/../bootstrap.sh' && $1"
 }
 
-@test "install_rich builds the virtualenv and installs the pinned version (mocked)" {
-  _rich_fixture
-  _fake_python3 "exit 0"
-  _install_rich
+@test "install_uv is a no-op when uv is already on PATH (mocked)" {
+  local bin; bin="$(mktemp -d)"
+  printf '#!/bin/sh\n' > "$bin/uv"; chmod +x "$bin/uv"
+  PATH="$bin:$PATH" run install_uv
+  rm -rf "$bin"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "uv_path finds uv in ~/.local/bin when it is not on PATH (mocked)" {
+  # bootstrap runs under bash without ~/.zshenv, so ~/.local/bin may be missing from PATH.
+  _uv_fixture
+  _fake_uv "" 0 "$work/home/.local/bin"
+  _run_installer uv_path
+  local expected="$work/home/.local/bin/uv"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$expected" ]
+}
+
+@test "uv_path fails and prints nothing when uv is not installed (mocked)" {
+  _uv_fixture
+  _run_installer uv_path
+  rm -rf "$work"
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
+# install_rich
+
+@test "install_rich has uv build the virtualenv and install the pinned version (mocked)" {
+  _uv_fixture
+  _fake_uv "" 0
+  local venv="$work/data/rich-venv" pinned; pinned="$(_const RICH_VERSION)"
+  _run_installer install_rich
   local log; log="$(cat "$calls")"
   rm -rf "$work"
   [ "$status" -eq 0 ]
-  [[ "$log" == *"python3 -m venv --clear $venv"* ]]
-  [[ "$log" == *"venv-python -m pip install --quiet --disable-pip-version-check rich==$pinned"* ]]
+  [[ "$log" == *"uv venv --quiet --clear $venv"* ]]
+  [[ "$log" == *"uv pip install --quiet --python $venv/bin/python rich==$pinned"* ]]
 }
 
 @test "install_rich is a no-op when the pinned version is already there (mocked)" {
-  _rich_fixture
-  _fake_python3 "exit 0"
+  _uv_fixture
+  _fake_uv "" 0
+  local venv="$work/data/rich-venv" pinned; pinned="$(_const RICH_VERSION)"
   mkdir -p "$venv/bin"
   printf '#!/bin/sh\necho "%s"\n' "$pinned" > "$venv/bin/python"; chmod +x "$venv/bin/python"
-  _install_rich
+  _run_installer install_rich
   local touched=no; [ -e "$calls" ] && touched=yes
   rm -rf "$work"
   [ "$status" -eq 0 ]
@@ -277,34 +323,130 @@ _install_rich() {
 }
 
 @test "install_rich rebuilds a virtualenv holding a different version (mocked)" {
-  _rich_fixture
-  _fake_python3 "exit 0"
+  _uv_fixture
+  _fake_uv "" 0
+  local venv="$work/data/rich-venv" pinned; pinned="$(_const RICH_VERSION)"
   mkdir -p "$venv/bin"
   printf '#!/bin/sh\necho "0.0.1"\n' > "$venv/bin/python"; chmod +x "$venv/bin/python"
-  _install_rich
+  _run_installer install_rich
   local log; log="$(cat "$calls")"
   rm -rf "$work"
   [ "$status" -eq 0 ]
-  [[ "$log" == *"python3 -m venv --clear $venv"* ]]
+  [[ "$log" == *"uv venv --quiet --clear $venv"* ]]
   [[ "$log" == *"rich==$pinned"* ]]
 }
 
-@test "install_rich skips with a message when python3 is missing (mocked)" {
-  _rich_fixture
-  _install_rich
+@test "install_rich skips with a message when uv is missing (mocked)" {
+  _uv_fixture
+  _run_installer install_rich
   rm -rf "$work"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"python3 missing; skipping Rich"* ]]
+  [[ "$output" == *"uv missing; skipping Rich"* ]]
 }
 
-@test "install_rich survives a failing pip (mocked)" {
+@test "install_rich survives a failing install (mocked)" {
   # main() runs under set -e, so a failed download must log, not abort bootstrap.
-  _rich_fixture
-  _fake_python3 "exit 1"
-  _install_rich
+  _uv_fixture
+  _fake_uv "" 1
+  _run_installer install_rich
   rm -rf "$work"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Rich install failed"* ]]
+}
+
+# install_sqlfluff
+
+@test "install_sqlfluff installs the pinned version, with diff-quality, when uv has none (mocked)" {
+  _uv_fixture
+  _fake_uv "" 0
+  local pinned; pinned="$(_const SQLFLUFF_VERSION)"
+  _run_installer install_sqlfluff
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$log" == *"uv tool install --quiet --force sqlfluff==$pinned --with-executables-from diff-cover"* ]]
+}
+
+@test "install_sqlfluff is a no-op when uv already has the pinned version (mocked)" {
+  _uv_fixture
+  local pinned; pinned="$(_const SQLFLUFF_VERSION)"
+  _fake_uv "sqlfluff v$pinned" 0
+  _run_installer install_sqlfluff
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ "$log" != *"tool install"* ]]
+}
+
+@test "install_sqlfluff replaces a different version (mocked)" {
+  _uv_fixture
+  _fake_uv "sqlfluff v0.0.1" 0
+  local pinned; pinned="$(_const SQLFLUFF_VERSION)"
+  _run_installer install_sqlfluff
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$log" == *"uv tool install --quiet --force sqlfluff==$pinned"* ]]
+}
+
+@test "install_sqlfluff skips with a message when uv is missing (mocked)" {
+  _uv_fixture
+  _run_installer install_sqlfluff
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"uv missing; skipping SQLFluff"* ]]
+}
+
+@test "install_sqlfluff survives a failing install (mocked)" {
+  _uv_fixture
+  _fake_uv "" 1
+  _run_installer install_sqlfluff
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SQLFluff install failed"* ]]
+}
+
+# install_azure_cli
+
+@test "install_azure_cli installs the pinned version when uv has none (mocked)" {
+  _uv_fixture
+  _fake_uv "sqlfluff v1.2.3" 0
+  local pinned; pinned="$(_const AZURE_CLI_VERSION)"
+  _run_installer install_azure_cli
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$log" == *"uv tool install --quiet --force azure-cli==$pinned"* ]]
+}
+
+@test "install_azure_cli is a no-op when uv already has the pinned version (mocked)" {
+  _uv_fixture
+  local pinned; pinned="$(_const AZURE_CLI_VERSION)"
+  _fake_uv "azure-cli v$pinned" 0
+  _run_installer install_azure_cli
+  local log; log="$(cat "$calls")"
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ "$log" != *"tool install"* ]]
+}
+
+@test "install_azure_cli skips with a message when uv is missing (mocked)" {
+  _uv_fixture
+  _run_installer install_azure_cli
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"uv missing; skipping the Azure CLI"* ]]
+}
+
+@test "install_azure_cli survives a failing install (mocked)" {
+  _uv_fixture
+  _fake_uv "" 1
+  _run_installer install_azure_cli
+  rm -rf "$work"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Azure CLI install failed"* ]]
 }
 
 # --- install_ruby_gems --------------------------------------------------------

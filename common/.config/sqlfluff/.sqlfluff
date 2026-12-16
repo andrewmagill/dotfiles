@@ -1,0 +1,25 @@
+# SQLFluff user config, shared by every machine (Stow links it to ~/.config/sqlfluff).
+# SQLFluff reads $XDG_CONFIG_HOME/sqlfluff from any working directory, before any project config.
+#
+# The dialect set here is a machine's default: PostgreSQL. The WSL work machine overrides it to T-SQL
+# with the pyproject.toml the wsl/ layer links beside this file; SQLFluff reads every config file in
+# the folder and pyproject.toml takes precedence. A project in another dialect carries its own
+# .sqlfluff holding just "dialect = ...".
+#
+# Everything not set here is SQLFluff's default (80 columns, Jinja templater, 20,000-byte file limit).
+[sqlfluff]
+dialect = postgres
+# Rules switched off for now, to revisit. Each one changes code rather than layout, so with them off
+# "sqlfluff format" stays a formatting-only change: whitespace and keyword / function-name case
+# (checked token by token on T-SQL and PostgreSQL sources with SQLFluff 4.3.0).
+#   capitalisation.identifiers  rewrites the letter case of column and table names
+#   capitalisation.types        upper-cased a user-defined type name
+#   convention.is_null          turns "= NULL" into "IS NULL", which changes results
+#   convention.not_equal        swaps != and <>; harmless, but a code change inside a formatting diff
+#   structure.subquery          rewrites a joined subquery as a CTE
+#   structure.distinct          drops the parentheses in "DISTINCT (col)"; in T-SQL also in "TOP 1 (col)"
+#   structure.column_order      reorders SELECT columns
+#   aliasing.unused             removes aliases, including ones a derived table needs
+#   references.quoting          strips identifier quotes ([brackets] in T-SQL)
+#   references.consistent       adds or removes table qualifiers
+exclude_rules = capitalisation.identifiers, capitalisation.types, convention.is_null, convention.not_equal, structure.subquery, structure.distinct, structure.column_order, aliasing.unused, references.quoting, references.consistent
