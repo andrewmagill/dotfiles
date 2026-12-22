@@ -1,10 +1,10 @@
-# Pager: rendered Markdown and syntax highlighting in `less`, and bat for man
-# pages.
+# Pager: rendered Markdown, indented JSON and syntax highlighting in `less`, and
+# bat for man pages.
 
 # less: file ARGUMENTS (not piped input like `cmd | less`) go through
-# ~/.config/less/lessfilter.sh, which renders Markdown with Rich and hands
-# everything else to bat. -R lets the colour codes through. `less -L FILE`
-# skips the filter and shows the source.
+# ~/.config/less/lessfilter.sh, which renders Markdown with Rich, re-indents
+# JSON with jq, and has bat highlight everything else. -R lets the colour codes
+# through. `less -L FILE` skips the filter and shows the source.
 _lessfilter="${XDG_CONFIG_HOME:-$HOME/.config}/less/lessfilter.sh"
 if [[ -x "$_lessfilter" ]]; then
   export LESSOPEN="|$_lessfilter %s"

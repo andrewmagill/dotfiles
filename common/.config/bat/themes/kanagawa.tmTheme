@@ -41,6 +41,14 @@
       <key>settings</key><dict><key>foreground</key><string>#98BB6C</string></dict>
     </dict>
 
+    <!-- JSON object keys: Neovim colours them as properties, not as strings.
+         This has to name the key's quotes as well, to outrank the String rule. -->
+    <dict>
+      <key>name</key><string>JSON key</string>
+      <key>scope</key><string>source.json meta.mapping.key string, source.json meta.mapping.key punctuation.definition.string</string>
+      <key>settings</key><dict><key>foreground</key><string>#E6C384</string></dict>
+    </dict>
+
     <dict>
       <key>name</key><string>Escape / regex</string>
       <key>scope</key><string>constant.character.escape, string.regexp</string>

@@ -74,7 +74,7 @@ To link by hand instead:
 | **Editor** | Neovim (pinned **0.11.7**) | lazy.nvim; LSP via mason + lspconfig (lua_ls, TypeScript) and ruby-lsp; blink.cmp completion; Treesitter; Telescope; kanagawa colorscheme |
 | **Runtimes** | mise | tool versions declared in `~/.config/mise/config.toml` (Node and Ruby today); also the per-project version manager |
 | **Terminals** | Alacritty, kitty, WezTerm, Windows Terminal | all themed with the **SeaShells** palette |
-| **Pager / diff** | bat, git-delta, Rich | `less FILE.md` shows rendered Markdown; syntax highlighting in `less`, `man`, and `git diff/show` — kanagawa theme matching Neovim |
+| **Pager / diff** | bat, git-delta, Rich, jq | `less FILE.md` shows rendered Markdown and `less FILE.json` indented JSON; syntax highlighting in `less`, `man`, and `git diff/show` — kanagawa theme matching Neovim |
 | **SQL** | SQLFluff (pinned) | lint and format from the shell; Neovim formats changed lines on save; PostgreSQL by default, T-SQL on WSL |
 | **Font** | OpenDyslexic Nerd Font | installed per-OS, selected in each terminal |
 
@@ -102,6 +102,28 @@ version on every machine, whatever Python and packages the OS has. Worth knowing
   the window afterwards does not re-wrap it.
 - On a machine where the virtualenv is missing, Markdown falls back to bat's
   highlighted source.
+
+**JSON in `less` and Neovim.** `less data.json` shows the document indented and
+coloured however the file lays it out, so a minified API response is readable.
+The same filter does it: [jq](https://github.com/jqlang/jq) re-indents, bat
+colours. In Neovim, `<leader>tj` (`:JsonPretty`) swaps the buffer for a
+read-only view laid out the same way; press it again, or `q`, to go back.
+Neither changes the file — to reformat the file itself, use `<leader>f` in
+Neovim (prettier). Worth knowing:
+
+- What you see is jq's reading of the document, not its bytes: an escape such
+  as `\u00e9` appears as the character, a number may be respelled (`1e3` as
+  `1E+3`), and where a key is repeated only its last value is shown. `less -L`
+  shows the source.
+- A file jq cannot parse — JSON with comments, such as `tsconfig.json`, or one
+  with a syntax error — appears in `less` as highlighted source. In Neovim the
+  command reports where jq stopped.
+- `less` does this for `.json` files. The Neovim command works in any buffer,
+  and on a selection: select the lines holding a JSON value — in a log, say —
+  and press `<leader>tj`.
+- A large file opens quickly — an 18 MB one in under a second — but reaches
+  its end slowly: bat takes about twelve seconds to colour a file that size,
+  and that is how long `G` waits.
 
 **Ruby.** mise installs a pinned Ruby (the version is in
 `~/.config/mise/config.toml`) as a prebuilt, signature-checked binary — no

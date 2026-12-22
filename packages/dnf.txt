@@ -12,6 +12,8 @@ ripgrep
 fd-find
 # bat: syntax-highlighting pager (git-delta isn't in EPEL; bootstrap installs it)
 bat
+# jq: re-indents JSON for `less` (lessfilter.sh) and Neovim's :JsonPretty
+jq
 fzf
 curl
 # unzip: general archive extraction utility

@@ -8,6 +8,8 @@ brew "ripgrep"
 brew "fd"
 brew "bat"
 brew "git-delta"
+# jq: re-indents JSON for `less` (lessfilter.sh) and Neovim's :JsonPretty
+brew "jq"
 brew "fzf"
 brew "curl"
 brew "starship"

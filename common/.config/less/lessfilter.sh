@@ -2,7 +2,8 @@
 # lessfilter.sh — the LESSOPEN preprocessor (wired up in zsh/conf.d/25-pager.zsh).
 #
 # less runs this for every FILE argument and displays what it prints instead of
-# the file: Markdown is rendered, everything else is syntax-highlighted by bat.
+# the file: Markdown is rendered, JSON is re-indented and then highlighted, and
+# everything else is syntax-highlighted by bat as it stands.
 # If it prints nothing, less shows the file as it is — so a machine missing a
 # renderer just gets plainer output, never an error.
 #
@@ -12,6 +13,15 @@
 # POSIX sh, not zsh: less starts it with the system shell on every machine.
 
 file=$1
+
+# The highlighter. Debian/Ubuntu install bat as `batcat`.
+bat=
+for name in bat batcat; do
+  if command -v "$name" >/dev/null 2>&1; then
+    bat=$name
+    break
+  fi
+done
 
 case $file in
   *.md|*.MD|*.markdown)
@@ -31,13 +41,23 @@ case $file in
       "$py" -m rich.markdown -c -y -w "$cols" "$file" 2>/dev/null && exit 0
     fi
     ;;
+  *.json|*.JSON)
+    # jq lays the document out one value to a line, indented two spaces — a
+    # minified file becomes readable — and bat colours the result.
+    #
+    # jq's output is collected before any of it is printed, because jq can
+    # fail part-way: it prints what it has parsed, then stops at the error. A
+    # file it rejects — JSON with comments (tsconfig.json), a syntax error —
+    # therefore prints nothing here and falls through to bat, as source.
+    if [ -n "$bat" ] && command -v jq >/dev/null 2>&1; then
+      pretty=$(jq . "$file" 2>/dev/null) && [ -n "$pretty" ] &&
+        printf '%s\n' "$pretty" |
+          "$bat" --color=always --paging=never --style=plain --language=json &&
+        exit 0
+    fi
+    ;;
 esac
 
-# Everything else, and Markdown where Rich is unavailable. Debian/Ubuntu install
-# bat as `batcat`.
-for bat in bat batcat; do
-  if command -v "$bat" >/dev/null 2>&1; then
-    exec "$bat" --color=always --paging=never --style=plain -- "$file"
-  fi
-done
+# Everything else, and whatever the renderers above could not handle.
+[ -n "$bat" ] && exec "$bat" --color=always --paging=never --style=plain -- "$file"
 exit 0
