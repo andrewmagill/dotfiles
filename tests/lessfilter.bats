@@ -3,7 +3,7 @@
 #
 # Hermetic: every test runs the filter with a throwaway XDG_DATA_HOME and a PATH
 # holding only fakes (plus the two real tools the script shells out to), so the
-# real Rich virtualenv and the real bat are never involved.
+# real Rich virtualenv, the real jq and the real bat are never involved.
 
 setup() {
   filter="${BATS_TEST_DIRNAME}/../common/.config/less/lessfilter.sh"
@@ -14,6 +14,7 @@ setup() {
   ln -s "$(command -v cut)" "$work/bin/cut"
   printf '# Title\n' > "$work/notes.md"
   printf 'echo hi\n' > "$work/script.sh"
+  printf '{"a":1}\n' > "$work/data.json"
 }
 
 teardown() {
@@ -23,6 +24,19 @@ teardown() {
 # A fake program at "$1" that prints "$2 <its arguments>".
 _fake() {
   printf '#!/bin/sh\necho "%s $*"\n' "$2" > "$1"
+  chmod +x "$1"
+}
+
+# The same, but it then repeats whatever it is sent on stdin — for a fake at the
+# end of a pipe, to show what reached it.
+_fake_reading_stdin() {
+  printf '#!/bin/sh\necho "%s $*"\nwhile IFS= read -r line; do echo "$line"; done\n' "$2" > "$1"
+  chmod +x "$1"
+}
+
+# A fake program at "$1" that runs the shell commands "$2".
+_fake_script() {
+  printf '#!/bin/sh\n%s\n' "$2" > "$1"
   chmod +x "$1"
 }
 
@@ -80,6 +94,57 @@ _filter() {
   _filter "$work/notes.md"
   [ "$status" -eq 0 ]
   [[ "$output" == BAT* ]]
+}
+
+@test "JSON is re-indented by jq, then coloured by bat" {
+  _fake "$work/bin/jq" JQ
+  _fake_reading_stdin "$work/bin/bat" BAT
+  _filter "$work/data.json"
+  [ "$status" -eq 0 ]
+  # bat is told the language: it is reading a pipe, with no file name to go by.
+  [ "${lines[0]}" = "BAT --color=always --paging=never --style=plain --language=json" ]
+  [ "${lines[1]}" = "JQ . $work/data.json" ]
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "the .JSON extension is re-indented too" {
+  _fake "$work/bin/jq" JQ
+  _fake_reading_stdin "$work/bin/bat" BAT
+  cp "$work/data.json" "$work/DATA.JSON"
+  _filter "$work/DATA.JSON"
+  [ "${lines[1]}" = "JQ . $work/DATA.JSON" ]
+}
+
+@test "JSON that jq rejects is shown as source, with nothing half-printed" {
+  # What jq does with a file that goes wrong part-way: print the values it has
+  # parsed, then fail.
+  _fake_script "$work/bin/jq" 'echo "{ parsed before the error }"; exit 5'
+  _fake "$work/bin/bat" BAT
+  _filter "$work/data.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "BAT --color=always --paging=never --style=plain -- $work/data.json" ]
+}
+
+@test "a JSON file holding no value goes to bat as it is" {
+  _fake_script "$work/bin/jq" 'exit 0'
+  _fake "$work/bin/bat" BAT
+  _filter "$work/data.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "BAT --color=always --paging=never --style=plain -- $work/data.json" ]
+}
+
+@test "JSON is shown as source when jq is missing" {
+  _fake "$work/bin/bat" BAT
+  _filter "$work/data.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "BAT --color=always --paging=never --style=plain -- $work/data.json" ]
+}
+
+@test "JSON without bat prints nothing, so less shows the raw file" {
+  _fake "$work/bin/jq" JQ
+  _filter "$work/data.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 @test "batcat is used where bat is installed under that name" {

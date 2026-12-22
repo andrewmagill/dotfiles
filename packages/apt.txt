@@ -11,6 +11,8 @@ fd-find
 # bat (binary: batcat on Debian/Ubuntu) + git-delta (binary: delta): highlighters
 bat
 git-delta
+# jq: re-indents JSON for `less` (lessfilter.sh) and Neovim's :JsonPretty
+jq
 fzf
 curl
 # unzip: general archive extraction utility

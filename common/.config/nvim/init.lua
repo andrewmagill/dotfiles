@@ -15,6 +15,7 @@ vim.g.maplocalleader = " "
 require("options")
 require("keymaps")
 require("autocmds")
+require("commands")
 
 -- 3. Bootstrap lazy.nvim: on a fresh machine, clone it into the data dir and put
 --    it on the runtimepath. (Someone has to install the installer — this is the
